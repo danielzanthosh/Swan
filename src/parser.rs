@@ -534,7 +534,7 @@ impl<'a> Parser<'a> {
 
         self.skip_seps();
         while !matches!(self.peek_kind(), TokenKind::RBrace | TokenKind::Eof) {
-            let had_explicit_semi;
+            let mut had_explicit_semi = false;
             match self.parse_stmt_or_expr() {
                 Some((item, semi)) => {
                     had_explicit_semi = semi;
@@ -586,7 +586,7 @@ impl<'a> Parser<'a> {
             if *self.peek_kind() == TokenKind::RBrace {
                 break;
             }
-            if !self.at_sep() {
+            if !had_explicit_semi && !self.at_sep() {
                 self.diags.push(Diagnostic::error(
                     "E0101",
                     "expected newline or `;` after statement",

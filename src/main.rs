@@ -38,7 +38,7 @@ fn resolve_entry_file(arg: Option<&str>) -> Result<PathBuf, String> {
 fn format_path(path: &Path) -> Result<(), String> {
     let src = fs::read_to_string(path)
         .map_err(|e| format!("error: failed to read `{}`: {}\n", path.display(), e))?;
-    let formatted = format_source(&src);
+    let formatted = format_source(&src)?;
     fs::write(path, formatted)
         .map_err(|e| format!("error: failed to write `{}`: {}\n", path.display(), e))
 }

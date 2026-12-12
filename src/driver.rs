@@ -1,21 +1,125 @@
+use std::collections::HashSet;
+use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
+use crate::ast::{Item, Program};
 use crate::diagnostics::{Diagnostic, DiagnosticBag};
 use crate::interp::interpret_main;
 use crate::lexer::lex;
-use crate::parser::parse;
+use crate::parser::parse_with_id_start;
 use crate::resolve::resolve_program;
-use crate::source::{SourceMap, StringInterner};
+use crate::source::{SourceMap, Span, StringInterner};
 use crate::typecheck::{Type, typecheck_program};
 
 pub fn check_source(file_name: &str, source: &str) -> Result<(), String> {
+    check_with_base(file_name, source, None)
+}
+
+pub fn check_file(path: &Path) -> Result<(), String> {
+    let source = fs::read_to_string(path)
+        .map_err(|e| format!("error: failed to read `{}`: {}\n", path.display(), e))?;
+    let base_dir = path.parent().map(|p| p.to_path_buf());
+    check_with_base(&path.display().to_string(), &source, base_dir.as_deref())
+}
+
+pub fn run_source(file_name: &str, source: &str, output: &mut dyn Write) -> Result<(), String> {
+    run_with_base(file_name, source, None, output)
+}
+
+pub fn run_file(path: &Path, output: &mut dyn Write) -> Result<(), String> {
+    let source = fs::read_to_string(path)
+        .map_err(|e| format!("error: failed to read `{}`: {}\n", path.display(), e))?;
+    let base_dir = path.parent().map(|p| p.to_path_buf());
+    run_with_base(
+        &path.display().to_string(),
+        &source,
+        base_dir.as_deref(),
+        output,
+    )
+}
+
+fn load_imports(
+    program: &mut Program,
+    base_dir: &Path,
+    sources: &mut SourceMap,
+    interner: &mut StringInterner,
+    diags: &mut DiagnosticBag,
+    visiting: &mut HashSet<PathBuf>,
+    next_id: &mut u32,
+) {
+    for item in &mut program.items {
+        if let Item::Import(imp) = item {
+            let mut rel = PathBuf::new();
+            for seg in &imp.path {
+                rel.push(interner.resolve(*seg));
+            }
+            rel.set_extension("swan");
+            let target = base_dir.join(&rel);
+            let canon = target.canonicalize().unwrap_or_else(|_| target.clone());
+            if !visiting.insert(canon.clone()) {
+                diags.push(Diagnostic::error(
+                    "E0204",
+                    format!("circular import detected for `{}`", rel.display()),
+                    imp.span,
+                ));
+                continue;
+            }
+            match fs::read_to_string(&target) {
+                Ok(src) => {
+                    let fid = sources.add_file(target.display().to_string(), &src);
+                    let tokens = lex(fid, &src, interner, diags);
+                    let (mut sub_prog, updated_id) =
+                        parse_with_id_start(&tokens, interner, diags, *next_id);
+                    *next_id = updated_id;
+                    let sub_dir = target.parent().unwrap_or(base_dir);
+                    load_imports(
+                        &mut sub_prog,
+                        sub_dir,
+                        sources,
+                        interner,
+                        diags,
+                        visiting,
+                        next_id,
+                    );
+                    imp.items = sub_prog.items;
+                }
+                Err(e) => {
+                    diags.push(Diagnostic::error(
+                        "E0204",
+                        format!("cannot load module `{}`: {}", rel.display(), e),
+                        imp.span,
+                    ));
+                }
+            }
+            visiting.remove(&canon);
+        }
+    }
+}
+
+fn check_with_base(file_name: &str, source: &str, base_dir: Option<&Path>) -> Result<(), String> {
     let mut sources = SourceMap::new();
     let fid = sources.add_file(file_name, source);
     let mut interner = StringInterner::new();
     let mut diags = DiagnosticBag::new();
 
     let tokens = lex(fid, source, &mut interner, &mut diags);
-    let program = parse(&tokens, &mut interner, &mut diags);
+    let (mut program, mut next_id) = parse_with_id_start(&tokens, &mut interner, &mut diags, 0);
+    if let Some(dir) = base_dir {
+        let mut visiting = HashSet::new();
+        if let Ok(canon) = Path::new(file_name).canonicalize() {
+            visiting.insert(canon);
+        }
+        load_imports(
+            &mut program,
+            dir,
+            &mut sources,
+            &mut interner,
+            &mut diags,
+            &mut visiting,
+            &mut next_id,
+        );
+    }
     let resolution = resolve_program(&program, &mut interner, &mut diags);
     let _tc = typecheck_program(&program, &resolution, &interner, &mut diags);
 
@@ -26,14 +130,34 @@ pub fn check_source(file_name: &str, source: &str) -> Result<(), String> {
     }
 }
 
-pub fn run_source(file_name: &str, source: &str, output: &mut dyn Write) -> Result<(), String> {
+fn run_with_base(
+    file_name: &str,
+    source: &str,
+    base_dir: Option<&Path>,
+    output: &mut dyn Write,
+) -> Result<(), String> {
     let mut sources = SourceMap::new();
     let fid = sources.add_file(file_name, source);
     let mut interner = StringInterner::new();
     let mut diags = DiagnosticBag::new();
 
     let tokens = lex(fid, source, &mut interner, &mut diags);
-    let program = parse(&tokens, &mut interner, &mut diags);
+    let (mut program, mut next_id) = parse_with_id_start(&tokens, &mut interner, &mut diags, 0);
+    if let Some(dir) = base_dir {
+        let mut visiting = HashSet::new();
+        if let Ok(canon) = Path::new(file_name).canonicalize() {
+            visiting.insert(canon);
+        }
+        load_imports(
+            &mut program,
+            dir,
+            &mut sources,
+            &mut interner,
+            &mut diags,
+            &mut visiting,
+            &mut next_id,
+        );
+    }
     let resolution = resolve_program(&program, &mut interner, &mut diags);
     let tc = typecheck_program(&program, &resolution, &interner, &mut diags);
 
@@ -55,7 +179,7 @@ pub fn run_source(file_name: &str, source: &str, output: &mut dyn Write) -> Resu
         diags.push(Diagnostic::error(
             "E0401",
             "`main` function not found",
-            crate::source::Span::new(fid, 0, 0),
+            Span::new(fid, 0, 0),
         ));
     }
 

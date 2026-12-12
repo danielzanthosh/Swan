@@ -267,3 +267,37 @@ main() {
     let out = run_to_string(src).expect("generics/option/result should succeed");
     assert_eq!(out, "42\nSwan\n6\n-1\n7\n0\n");
 }
+
+#[test]
+fn runs_multi_file_import_and_enforces_pub() {
+    let dir = std::env::temp_dir().join("swan_test_modules");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    std::fs::write(
+        dir.join("math.swan"),
+        "pub square(x: Int) -> Int {\n    x * x\n}\nhelper(x: Int) -> Int {\n    x + 1\n}\n",
+    )
+    .unwrap();
+    let main_ok = dir.join("main_ok.swan");
+    std::fs::write(
+        &main_ok,
+        "import math\nmain() {\n    print(math.square(6))\n}\n",
+    )
+    .unwrap();
+    let main_priv = dir.join("main_priv.swan");
+    std::fs::write(
+        &main_priv,
+        "import math\nmain() {\n    print(math.helper(6))\n}\n",
+    )
+    .unwrap();
+
+    let mut out = Vec::new();
+    swan::driver::run_file(&main_ok, &mut out).expect("pub import should succeed");
+    assert_eq!(String::from_utf8(out).unwrap(), "36\n");
+
+    let err = swan::driver::check_file(&main_priv).expect_err("private fn should fail");
+    assert!(err.contains("private"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

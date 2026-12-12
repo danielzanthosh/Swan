@@ -1,9 +1,9 @@
 use std::env;
-use std::fs;
 use std::io;
+use std::path::Path;
 use std::process;
 
-use swan::driver::{check_source, run_source};
+use swan::driver::{check_file, run_file};
 use swan::lsp::run_stdio_lsp;
 
 fn print_usage() {
@@ -30,21 +30,13 @@ fn main() {
     }
 
     let cmd = args[1].as_str();
-    let path = &args[2];
-
-    let source = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("error: failed to read `{}`: {}", path, e);
-            process::exit(1);
-        }
-    };
+    let path = Path::new(&args[2]);
 
     let result = match cmd {
-        "check" => check_source(path, &source),
+        "check" => check_file(path),
         "run" => {
             let mut stdout = io::stdout().lock();
-            run_source(path, &source, &mut stdout)
+            run_file(path, &mut stdout)
         }
         _ => {
             print_usage();

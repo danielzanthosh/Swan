@@ -4,15 +4,25 @@ use crate::lexer::{Token, TokenKind};
 use crate::source::{Span, StringInterner, Symbol};
 
 pub fn parse(tokens: &[Token], interner: &mut StringInterner, diags: &mut DiagnosticBag) -> Program {
+    parse_with_id_start(tokens, interner, diags, 0).0
+}
+
+pub fn parse_with_id_start(
+    tokens: &[Token],
+    interner: &mut StringInterner,
+    diags: &mut DiagnosticBag,
+    start_id: u32,
+) -> (Program, u32) {
     let self_sym = interner.intern("self");
     let mut parser = Parser {
         tokens,
         pos: 0,
-        next_id: 0,
+        next_id: start_id,
         self_sym,
         diags,
     };
-    parser.parse_program()
+    let prog = parser.parse_program();
+    (prog, parser.next_id)
 }
 
 struct Parser<'a> {

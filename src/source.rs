@@ -92,7 +92,8 @@ impl SourceMap {
 
     pub fn add_file(&mut self, name: impl Into<String>, source: impl Into<String>) -> FileId {
         let id = FileId(self.files.len() as u32);
-        self.files.push(SourceFile::new(id, name.into(), source.into()));
+        self.files
+            .push(SourceFile::new(id, name.into(), source.into()));
         id
     }
 

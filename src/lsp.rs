@@ -439,36 +439,32 @@ impl LspServer {
                 return (outgoing, true);
             }
             "textDocument/didOpen" => {
-                if let Some(td) = params.and_then(|p| p.get("textDocument")) {
-                    if let (Some(uri), Some(text)) = (
+                if let Some(td) = params.and_then(|p| p.get("textDocument"))
+                    && let (Some(uri), Some(text)) = (
                         td.get("uri").and_then(|u| u.as_str()),
                         td.get("text").and_then(|t| t.as_str()),
-                    ) {
-                        let doc = analyze_doc(uri, text);
-                        outgoing.push(publish_diagnostics_msg(uri, &doc));
-                        self.docs.insert(uri.to_owned(), doc);
-                    }
+                    )
+                {
+                    let doc = analyze_doc(uri, text);
+                    outgoing.push(publish_diagnostics_msg(uri, &doc));
+                    self.docs.insert(uri.to_owned(), doc);
                 }
             }
             "textDocument/didChange" => {
-                if let Some(p) = params {
-                    if let Some(uri) = p
+                if let Some(p) = params
+                    && let Some(uri) = p
                         .get("textDocument")
                         .and_then(|td| td.get("uri"))
                         .and_then(|u| u.as_str())
-                    {
-                        if let Some(Json::Array(changes)) = p.get("contentChanges") {
-                            if let Some(text) = changes
-                                .last()
-                                .and_then(|c| c.get("text"))
-                                .and_then(|t| t.as_str())
-                            {
-                                let doc = analyze_doc(uri, text);
-                                outgoing.push(publish_diagnostics_msg(uri, &doc));
-                                self.docs.insert(uri.to_owned(), doc);
-                            }
-                        }
-                    }
+                    && let Some(Json::Array(changes)) = p.get("contentChanges")
+                    && let Some(text) = changes
+                        .last()
+                        .and_then(|c| c.get("text"))
+                        .and_then(|t| t.as_str())
+                {
+                    let doc = analyze_doc(uri, text);
+                    outgoing.push(publish_diagnostics_msg(uri, &doc));
+                    self.docs.insert(uri.to_owned(), doc);
                 }
             }
             "textDocument/didClose" => {
@@ -480,7 +476,10 @@ impl LspServer {
                     self.docs.remove(uri);
                     outgoing.push(Json::obj(vec![
                         ("jsonrpc", Json::Str("2.0".into())),
-                        ("method", Json::Str("textDocument/publishDiagnostics".into())),
+                        (
+                            "method",
+                            Json::Str("textDocument/publishDiagnostics".into()),
+                        ),
                         (
                             "params",
                             Json::obj(vec![
@@ -723,30 +722,29 @@ impl LspServer {
             .and_then(|p| p.get("textDocument"))
             .and_then(|td| td.get("uri"))
             .and_then(|u| u.as_str())
+            && let Some(doc) = self.docs.get(uri)
         {
-            if let Some(doc) = self.docs.get(uri) {
-                for item in &doc.program.items {
-                    match item {
-                        Item::Function(f) => {
-                            items.push(Json::obj(vec![
-                                ("label", Json::Str(doc.interner.resolve(f.name).to_owned())),
-                                ("kind", Json::Int(3)),
-                            ]));
-                        }
-                        Item::Struct(s) => {
-                            items.push(Json::obj(vec![
-                                ("label", Json::Str(doc.interner.resolve(s.name).to_owned())),
-                                ("kind", Json::Int(22)),
-                            ]));
-                        }
-                        Item::Enum(e) => {
-                            items.push(Json::obj(vec![
-                                ("label", Json::Str(doc.interner.resolve(e.name).to_owned())),
-                                ("kind", Json::Int(13)),
-                            ]));
-                        }
-                        Item::Impl(_) | Item::Import(_) => {}
+            for item in &doc.program.items {
+                match item {
+                    Item::Function(f) => {
+                        items.push(Json::obj(vec![
+                            ("label", Json::Str(doc.interner.resolve(f.name).to_owned())),
+                            ("kind", Json::Int(3)),
+                        ]));
                     }
+                    Item::Struct(s) => {
+                        items.push(Json::obj(vec![
+                            ("label", Json::Str(doc.interner.resolve(s.name).to_owned())),
+                            ("kind", Json::Int(22)),
+                        ]));
+                    }
+                    Item::Enum(e) => {
+                        items.push(Json::obj(vec![
+                            ("label", Json::Str(doc.interner.resolve(e.name).to_owned())),
+                            ("kind", Json::Int(13)),
+                        ]));
+                    }
+                    Item::Impl(_) | Item::Import(_) => {}
                 }
             }
         }
@@ -776,7 +774,10 @@ fn publish_diagnostics_msg(uri: &str, doc: &AnalyzedDoc) -> Json {
         .collect();
     Json::obj(vec![
         ("jsonrpc", Json::Str("2.0".into())),
-        ("method", Json::Str("textDocument/publishDiagnostics".into())),
+        (
+            "method",
+            Json::Str("textDocument/publishDiagnostics".into()),
+        ),
         (
             "params",
             Json::obj(vec![
@@ -839,10 +840,10 @@ fn find_in_block(b: &Block, offset: u32) -> Option<AstHit<'_>> {
             return Some(hit);
         }
     }
-    if let Some(tail) = &b.tail {
-        if span_contains(tail.span, offset) {
-            return find_in_expr(tail, offset);
-        }
+    if let Some(tail) = &b.tail
+        && span_contains(tail.span, offset)
+    {
+        return find_in_expr(tail, offset);
     }
     None
 }
@@ -1020,7 +1021,12 @@ pub fn run_stdio_lsp() -> io::Result<()> {
         let (responses, should_exit) = server.handle_message(&msg);
         for resp in responses {
             let encoded = resp.encode();
-            write!(writer, "Content-Length: {}\r\n\r\n{}", encoded.len(), encoded)?;
+            write!(
+                writer,
+                "Content-Length: {}\r\n\r\n{}",
+                encoded.len(),
+                encoded
+            )?;
         }
         writer.flush()?;
         if should_exit {
@@ -1036,7 +1042,8 @@ mod tests {
     #[test]
     fn lsp_publishes_diagnostics_and_hover() {
         let mut server = LspServer::new();
-        let init = parse_json(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#).unwrap();
+        let init =
+            parse_json(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#).unwrap();
         let (out, exit) = server.handle_message(&init);
         assert!(!exit);
         assert_eq!(out.len(), 1);

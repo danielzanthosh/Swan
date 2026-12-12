@@ -360,7 +360,8 @@ fn swan_new_creates_pure_swan_project_and_tests_pass() {
 
     let manifest = swan::project::load_manifest(&proj).unwrap();
     let mut out = Vec::new();
-    swan::driver::run_file(&proj.join(&manifest.entry), &mut out).expect("generated main.swan runs");
+    swan::driver::run_file(&proj.join(&manifest.entry), &mut out)
+        .expect("generated main.swan runs");
     assert_eq!(String::from_utf8(out).unwrap(), "Hello from my_app!\n");
 
     let test_files = swan::project::collect_test_files(&proj);

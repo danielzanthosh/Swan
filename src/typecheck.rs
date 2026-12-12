@@ -92,7 +92,12 @@ impl TypeTable {
         &self.types[id.0 as usize]
     }
 
-    pub fn format(&self, id: TypeId, resolution: &ResolutionMap, interner: &StringInterner) -> String {
+    pub fn format(
+        &self,
+        id: TypeId,
+        resolution: &ResolutionMap,
+        interner: &StringInterner,
+    ) -> String {
         match self.get(id) {
             Type::Int => "Int".into(),
             Type::Float => "Float".into(),
@@ -235,8 +240,10 @@ impl<'a> TypeChecker<'a> {
                     other => {
                         if let Some(&def_id) = self.resolution.types_by_name.get(name) {
                             if !type_args.is_empty() {
-                                let args: Vec<TypeId> =
-                                    type_args.iter().map(|a| self.resolve_type_expr(a)).collect();
+                                let args: Vec<TypeId> = type_args
+                                    .iter()
+                                    .map(|a| self.resolve_type_expr(a))
+                                    .collect();
                                 return self.types.alloc(Type::Applied { base: def_id, args });
                             }
                             match self.resolution.def(def_id).kind {
@@ -268,11 +275,7 @@ impl<'a> TypeChecker<'a> {
         if b == self.types.never {
             return Some(a);
         }
-        if a == b {
-            Some(a)
-        } else {
-            None
-        }
+        if a == b { Some(a) } else { None }
     }
 
     fn check(&mut self, program: &Program) {
@@ -495,7 +498,11 @@ impl<'a> TypeChecker<'a> {
             return;
         };
         self.active_type_params = func.generic_params.clone();
-        let ret_ty = match self.def_types.get(&fn_def).map(|id| self.types.get(*id).clone()) {
+        let ret_ty = match self
+            .def_types
+            .get(&fn_def)
+            .map(|id| self.types.get(*id).clone())
+        {
             Some(Type::Function { ret, .. }) => ret,
             _ => self.types.unit,
         };
@@ -532,11 +539,7 @@ impl<'a> TypeChecker<'a> {
         }
         let res = if let Some(tail) = &block.tail {
             let tty = self.check_expr(tail);
-            if diverged {
-                self.types.never
-            } else {
-                tty
-            }
+            if diverged { self.types.never } else { tty }
         } else if diverged {
             self.types.never
         } else {
@@ -617,10 +620,7 @@ impl<'a> TypeChecker<'a> {
                 self.types.unit
             }
             Stmt::For {
-                var_id,
-                iter,
-                body,
-                ..
+                var_id, iter, body, ..
             } => {
                 let iter_ty = self.check_expr(iter);
                 let elem_ty = match self.types.get(iter_ty).clone() {
@@ -668,14 +668,13 @@ impl<'a> TypeChecker<'a> {
                         .copied()
                         .unwrap_or(self.types.error);
                     // Instantiate generic unit variant (e.g. `None`) from hint if available
-                    if let Some(h) = hint {
-                        if let Some(gparams) = self.generic_params.get(&def_id).cloned() {
-                            if !gparams.is_empty() {
-                                let mut subst = HashMap::new();
-                                self.infer_subst(raw, h, &mut subst);
-                                return self.substitute(raw, &subst);
-                            }
-                        }
+                    if let Some(h) = hint
+                        && let Some(gparams) = self.generic_params.get(&def_id).cloned()
+                        && !gparams.is_empty()
+                    {
+                        let mut subst = HashMap::new();
+                        self.infer_subst(raw, h, &mut subst);
+                        return self.substitute(raw, &subst);
                     }
                     raw
                 } else {
@@ -718,7 +717,10 @@ impl<'a> TypeChecker<'a> {
                             } else {
                                 self.diags.push(Diagnostic::error(
                                     "E0308",
-                                    format!("cannot apply unary `-` to type `{}`", self.fmt_ty(ity)),
+                                    format!(
+                                        "cannot apply unary `-` to type `{}`",
+                                        self.fmt_ty(ity)
+                                    ),
                                     expr.span,
                                 ));
                                 self.types.error
@@ -927,51 +929,51 @@ impl<'a> TypeChecker<'a> {
 
     fn check_field_access(&mut self, object: &Expr, field: Symbol, field_span: Span) -> TypeId {
         // Check if `object` is a Module (`math.square`) or Enum (`Status.Pending`)
-        if let ExprKind::Var(_) = object.kind {
-            if let Some(&def_id) = self.resolution.node_to_def.get(&object.id) {
-                if self.resolution.def(def_id).kind == DefKind::Module {
-                    if let Some(&(item_def, is_pub)) =
-                        self.resolution.module_exports.get(&(def_id, field))
-                    {
-                        if !is_pub {
-                            let f_str = self.interner.resolve(field);
-                            self.diags.push(Diagnostic::error(
-                                "E0203",
-                                format!("function `{}` is private", f_str),
-                                field_span,
-                            ));
-                            return self.types.error;
-                        }
-                        return self
-                            .def_types
-                            .get(&item_def)
-                            .copied()
-                            .unwrap_or(self.types.error);
-                    } else {
-                        let m_str = self.interner.resolve(self.resolution.def(def_id).name);
+        if let ExprKind::Var(_) = object.kind
+            && let Some(&def_id) = self.resolution.node_to_def.get(&object.id)
+        {
+            if self.resolution.def(def_id).kind == DefKind::Module {
+                if let Some(&(item_def, is_pub)) =
+                    self.resolution.module_exports.get(&(def_id, field))
+                {
+                    if !is_pub {
                         let f_str = self.interner.resolve(field);
                         self.diags.push(Diagnostic::error(
-                            "E0301",
-                            format!("no item `{}` in module `{}`", f_str, m_str),
+                            "E0203",
+                            format!("function `{}` is private", f_str),
                             field_span,
                         ));
                         return self.types.error;
                     }
+                    return self
+                        .def_types
+                        .get(&item_def)
+                        .copied()
+                        .unwrap_or(self.types.error);
+                } else {
+                    let m_str = self.interner.resolve(self.resolution.def(def_id).name);
+                    let f_str = self.interner.resolve(field);
+                    self.diags.push(Diagnostic::error(
+                        "E0301",
+                        format!("no item `{}` in module `{}`", f_str, m_str),
+                        field_span,
+                    ));
+                    return self.types.error;
                 }
-                if self.resolution.def(def_id).kind == DefKind::Enum {
-                    self.node_types.insert(object.id, self.def_types[&def_id]);
-                    if let Some(&vdef) = self.resolution.enum_variants.get(&(def_id, field)) {
-                        return self.def_types[&vdef];
-                    } else {
-                        let e_str = self.interner.resolve(self.resolution.def(def_id).name);
-                        let f_str = self.interner.resolve(field);
-                        self.diags.push(Diagnostic::error(
-                            "E0301",
-                            format!("no variant `{}` on enum `{}`", f_str, e_str),
-                            field_span,
-                        ));
-                        return self.types.error;
-                    }
+            }
+            if self.resolution.def(def_id).kind == DefKind::Enum {
+                self.node_types.insert(object.id, self.def_types[&def_id]);
+                if let Some(&vdef) = self.resolution.enum_variants.get(&(def_id, field)) {
+                    return self.def_types[&vdef];
+                } else {
+                    let e_str = self.interner.resolve(self.resolution.def(def_id).name);
+                    let f_str = self.interner.resolve(field);
+                    self.diags.push(Diagnostic::error(
+                        "E0301",
+                        format!("no variant `{}` on enum `{}`", f_str, e_str),
+                        field_span,
+                    ));
+                    return self.types.error;
                 }
             }
         }
@@ -980,12 +982,11 @@ impl<'a> TypeChecker<'a> {
         if obj_ty == self.types.error {
             return self.types.error;
         }
-        if let Type::Struct(def_id) = self.types.get(obj_ty).clone() {
-            if let Some(fields) = self.struct_fields.get(&def_id) {
-                if let Some((_, fty)) = fields.iter().find(|(n, _)| *n == field) {
-                    return *fty;
-                }
-            }
+        if let Type::Struct(def_id) = self.types.get(obj_ty).clone()
+            && let Some(fields) = self.struct_fields.get(&def_id)
+            && let Some((_, fty)) = fields.iter().find(|(n, _)| *n == field)
+        {
+            return *fty;
         }
         let f_str = self.interner.resolve(field);
         self.diags.push(Diagnostic::error(
@@ -1513,12 +1514,15 @@ impl<'a> TypeChecker<'a> {
         } = &callee.kind
         {
             let is_enum_or_mod = if let ExprKind::Var(_) = object.kind {
-                self.resolution.node_to_def.get(&object.id).is_some_and(|d| {
-                    matches!(
-                        self.resolution.def(*d).kind,
-                        DefKind::Enum | DefKind::Module
-                    )
-                })
+                self.resolution
+                    .node_to_def
+                    .get(&object.id)
+                    .is_some_and(|d| {
+                        matches!(
+                            self.resolution.def(*d).kind,
+                            DefKind::Enum | DefKind::Module
+                        )
+                    })
             } else {
                 false
             };
@@ -1566,42 +1570,42 @@ impl<'a> TypeChecker<'a> {
                     Type::Struct(d) | Type::Enum(d) => Some(*d),
                     _ => None,
                 };
-                if let Some(td) = type_def {
-                    if let Some(&method_def) = self.resolution.methods.get(&(td, *field)) {
-                        let fn_ty = self.def_types[&method_def];
-                        if let Type::Function { params, ret } = self.types.get(fn_ty).clone() {
-                            // First param is `self`
-                            let expected_args = &params[1..];
-                            if expected_args.len() != arg_tys.len() {
+                if let Some(td) = type_def
+                    && let Some(&method_def) = self.resolution.methods.get(&(td, *field))
+                {
+                    let fn_ty = self.def_types[&method_def];
+                    if let Type::Function { params, ret } = self.types.get(fn_ty).clone() {
+                        // First param is `self`
+                        let expected_args = &params[1..];
+                        if expected_args.len() != arg_tys.len() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "method expects {} argument(s), found {}",
+                                    expected_args.len(),
+                                    arg_tys.len()
+                                ),
+                                span,
+                            ));
+                            return ret;
+                        }
+                        for ((pty, aty), aexpr) in
+                            expected_args.iter().zip(arg_tys.iter()).zip(args.iter())
+                        {
+                            if self.unify(*pty, *aty).is_none() {
                                 self.diags.push(Diagnostic::error(
                                     "E0308",
                                     format!(
-                                        "method expects {} argument(s), found {}",
-                                        expected_args.len(),
-                                        arg_tys.len()
+                                        "mismatched argument type: expected `{}`, found `{}`",
+                                        self.fmt_ty(*pty),
+                                        self.fmt_ty(*aty)
                                     ),
-                                    span,
+                                    aexpr.span,
                                 ));
-                                return ret;
                             }
-                            for ((pty, aty), aexpr) in
-                                expected_args.iter().zip(arg_tys.iter()).zip(args.iter())
-                            {
-                                if self.unify(*pty, *aty).is_none() {
-                                    self.diags.push(Diagnostic::error(
-                                        "E0308",
-                                        format!(
-                                            "mismatched argument type: expected `{}`, found `{}`",
-                                            self.fmt_ty(*pty),
-                                            self.fmt_ty(*aty)
-                                        ),
-                                        aexpr.span,
-                                    ));
-                                }
-                            }
-                            self.node_types.insert(callee.id, fn_ty);
-                            return ret;
                         }
+                        self.node_types.insert(callee.id, fn_ty);
+                        return ret;
                     }
                 }
                 let m_str = self.interner.resolve(*field);
@@ -1614,59 +1618,59 @@ impl<'a> TypeChecker<'a> {
             }
         }
 
-        if let ExprKind::Var(_) = callee.kind {
-            if let Some(&def_id) = self.resolution.node_to_def.get(&callee.id) {
-                match self.resolution.def(def_id).kind {
-                    DefKind::BuiltinPrint => {
-                        if arg_tys.len() != 1 {
-                            self.diags.push(Diagnostic::error(
-                                "E0308",
-                                format!("`print` expects 1 argument, found {}", arg_tys.len()),
-                                span,
-                            ));
-                        }
-                        return self.types.unit;
+        if let ExprKind::Var(_) = callee.kind
+            && let Some(&def_id) = self.resolution.node_to_def.get(&callee.id)
+        {
+            match self.resolution.def(def_id).kind {
+                DefKind::BuiltinPrint => {
+                    if arg_tys.len() != 1 {
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            format!("`print` expects 1 argument, found {}", arg_tys.len()),
+                            span,
+                        ));
                     }
-                    DefKind::BuiltinAssert => {
-                        if arg_tys.len() != 1 {
-                            self.diags.push(Diagnostic::error(
-                                "E0308",
-                                format!("`assert` expects 1 argument, found {}", arg_tys.len()),
-                                span,
-                            ));
-                        } else if arg_tys[0] != self.types.bool && arg_tys[0] != self.types.error {
-                            self.diags.push(Diagnostic::error(
-                                "E0308",
-                                format!(
-                                    "`assert` expects `Bool`, found `{}`",
-                                    self.fmt_ty(arg_tys[0])
-                                ),
-                                args[0].span,
-                            ));
-                        }
-                        return self.types.unit;
-                    }
-                    DefKind::BuiltinPanic => {
-                        if arg_tys.len() != 1 {
-                            self.diags.push(Diagnostic::error(
-                                "E0308",
-                                format!("`panic` expects 1 argument, found {}", arg_tys.len()),
-                                span,
-                            ));
-                        } else if arg_tys[0] != self.types.string && arg_tys[0] != self.types.error {
-                            self.diags.push(Diagnostic::error(
-                                "E0308",
-                                format!(
-                                    "`panic` expects `String`, found `{}`",
-                                    self.fmt_ty(arg_tys[0])
-                                ),
-                                args[0].span,
-                            ));
-                        }
-                        return self.types.never;
-                    }
-                    _ => {}
+                    return self.types.unit;
                 }
+                DefKind::BuiltinAssert => {
+                    if arg_tys.len() != 1 {
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            format!("`assert` expects 1 argument, found {}", arg_tys.len()),
+                            span,
+                        ));
+                    } else if arg_tys[0] != self.types.bool && arg_tys[0] != self.types.error {
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            format!(
+                                "`assert` expects `Bool`, found `{}`",
+                                self.fmt_ty(arg_tys[0])
+                            ),
+                            args[0].span,
+                        ));
+                    }
+                    return self.types.unit;
+                }
+                DefKind::BuiltinPanic => {
+                    if arg_tys.len() != 1 {
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            format!("`panic` expects 1 argument, found {}", arg_tys.len()),
+                            span,
+                        ));
+                    } else if arg_tys[0] != self.types.string && arg_tys[0] != self.types.error {
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            format!(
+                                "`panic` expects `String`, found `{}`",
+                                self.fmt_ty(arg_tys[0])
+                            ),
+                            args[0].span,
+                        ));
+                    }
+                    return self.types.never;
+                }
+                _ => {}
             }
         }
 
@@ -1715,8 +1719,10 @@ impl<'a> TypeChecker<'a> {
             }
         }
 
-        for ((param_ty, arg_ty), arg_expr) in
-            inst_params.iter().zip(final_arg_tys.iter()).zip(args.iter())
+        for ((param_ty, arg_ty), arg_expr) in inst_params
+            .iter()
+            .zip(final_arg_tys.iter())
+            .zip(args.iter())
         {
             if self.unify(*param_ty, *arg_ty).is_none() {
                 self.diags.push(Diagnostic::error(
@@ -1737,7 +1743,10 @@ impl<'a> TypeChecker<'a> {
         if concrete == self.types.error {
             return;
         }
-        match (self.types.get(pat).clone(), self.types.get(concrete).clone()) {
+        match (
+            self.types.get(pat).clone(),
+            self.types.get(concrete).clone(),
+        ) {
             (Type::TypeParam(sym), _) => {
                 if !matches!(self.types.get(concrete), Type::TypeParam(_)) {
                     subst.entry(sym).or_insert(concrete);
@@ -1932,7 +1941,10 @@ impl<'a> TypeChecker<'a> {
             let Type::Function { params, ret } = self.types.get(callee_ty).clone() else {
                 self.diags.push(Diagnostic::error(
                     "E0308",
-                    format!("expected function in pipeline, found `{}`", self.fmt_ty(callee_ty)),
+                    format!(
+                        "expected function in pipeline, found `{}`",
+                        self.fmt_ty(callee_ty)
+                    ),
                     callee.span,
                 ));
                 return self.types.error;
@@ -1941,7 +1953,11 @@ impl<'a> TypeChecker<'a> {
             if params.len() != total {
                 self.diags.push(Diagnostic::error(
                     "E0308",
-                    format!("function expects {} argument(s), found {}", params.len(), total),
+                    format!(
+                        "function expects {} argument(s), found {}",
+                        params.len(),
+                        total
+                    ),
                     span,
                 ));
                 return ret;
@@ -1980,7 +1996,10 @@ impl<'a> TypeChecker<'a> {
             let Type::Function { params, ret } = self.types.get(rhs_ty).clone() else {
                 self.diags.push(Diagnostic::error(
                     "E0308",
-                    format!("expected function in pipeline, found `{}`", self.fmt_ty(rhs_ty)),
+                    format!(
+                        "expected function in pipeline, found `{}`",
+                        self.fmt_ty(rhs_ty)
+                    ),
                     rhs.span,
                 ));
                 return self.types.error;

@@ -111,21 +111,21 @@ impl<'a> Resolver<'a> {
         kind: DefKind,
         span: Span,
     ) -> DefId {
-        if let Some(current) = self.scopes.last() {
-            if let Some(&prev_id) = current.get(&name) {
-                let prev_span = self.map.def(prev_id).span;
-                let name_str = self.interner.resolve(name).to_owned();
-                self.diags.push(
-                    Diagnostic::error(
-                        "E0201",
-                        format!("cannot redeclare `{}` in the same scope", name_str),
-                        span,
-                    )
-                    .with_label("redeclared here")
-                    .with_note(prev_span, "previous declaration here"),
-                );
-                return prev_id;
-            }
+        if let Some(current) = self.scopes.last()
+            && let Some(&prev_id) = current.get(&name)
+        {
+            let prev_span = self.map.def(prev_id).span;
+            let name_str = self.interner.resolve(name).to_owned();
+            self.diags.push(
+                Diagnostic::error(
+                    "E0201",
+                    format!("cannot redeclare `{}` in the same scope", name_str),
+                    span,
+                )
+                .with_label("redeclared here")
+                .with_note(prev_span, "previous declaration here"),
+            );
+            return prev_id;
         }
         let def_id = self.alloc_def(name, kind, span);
         if let Some(current) = self.scopes.last_mut() {
@@ -161,11 +161,7 @@ impl<'a> Resolver<'a> {
             ("panic", DefKind::BuiltinPanic),
         ] {
             let bsym = self.interner.intern(bname);
-            let bid = self.alloc_def(
-                bsym,
-                bkind,
-                Span::new(crate::source::FileId(0), 0, 0),
-            );
+            let bid = self.alloc_def(bsym, bkind, Span::new(crate::source::FileId(0), 0, 0));
             self.scopes[0].insert(bsym, bid);
         }
 
@@ -219,10 +215,9 @@ impl<'a> Resolver<'a> {
                     self.scopes[0].insert(func.name, def_id);
                     self.map.node_to_def.insert(func.id, def_id);
                     self.map.functions_by_name.insert(func.name, def_id);
-                    self.map.fn_param_modes.insert(
-                        def_id,
-                        func.params.iter().map(|p| p.mode).collect(),
-                    );
+                    self.map
+                        .fn_param_modes
+                        .insert(def_id, func.params.iter().map(|p| p.mode).collect());
                 }
                 Item::Struct(s) => {
                     if let Some(&prev_id) = self.map.types_by_name.get(&s.name) {
@@ -296,10 +291,9 @@ impl<'a> Resolver<'a> {
                             self.map
                                 .module_exports
                                 .insert((mod_def, f.name), (fdef, f.is_pub));
-                            self.map.fn_param_modes.insert(
-                                fdef,
-                                f.params.iter().map(|p| p.mode).collect(),
-                            );
+                            self.map
+                                .fn_param_modes
+                                .insert(fdef, f.params.iter().map(|p| p.mode).collect());
                         }
                     }
                 }
@@ -336,10 +330,9 @@ impl<'a> Resolver<'a> {
                     let m_def = self.alloc_def(method.name, DefKind::Method, method.name_span);
                     self.map.node_to_def.insert(method.id, m_def);
                     self.map.methods.insert((target_def, method.name), m_def);
-                    self.map.fn_param_modes.insert(
-                        m_def,
-                        method.params.iter().map(|p| p.mode).collect(),
-                    );
+                    self.map
+                        .fn_param_modes
+                        .insert(m_def, method.params.iter().map(|p| p.mode).collect());
                 }
             }
         }
@@ -359,10 +352,11 @@ impl<'a> Resolver<'a> {
                     // Allow functions inside the imported module to call each other
                     if let Some(&mod_def) = self.map.node_to_def.get(&imp.id) {
                         for sub in &imp.items {
-                            if let Item::Function(f) = sub {
-                                if let Some(&(fdef, _)) = self.map.module_exports.get(&(mod_def, f.name)) {
-                                    self.scopes.last_mut().unwrap().insert(f.name, fdef);
-                                }
+                            if let Item::Function(f) = sub
+                                && let Some(&(fdef, _)) =
+                                    self.map.module_exports.get(&(mod_def, f.name))
+                            {
+                                self.scopes.last_mut().unwrap().insert(f.name, fdef);
                             }
                         }
                     }
@@ -509,9 +503,7 @@ impl<'a> Resolver<'a> {
                     }
                 }
             }
-            ExprKind::Unary { expr: inner, .. } | ExprKind::Try(inner) => {
-                self.resolve_expr(inner)
-            }
+            ExprKind::Unary { expr: inner, .. } | ExprKind::Try(inner) => self.resolve_expr(inner),
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.resolve_expr(lhs);
                 self.resolve_expr(rhs);
@@ -536,7 +528,9 @@ impl<'a> Resolver<'a> {
                     self.declare_in_current_scope(
                         p.id,
                         p.name,
-                        DefKind::Param { mode: ParamMode::Borrow },
+                        DefKind::Param {
+                            mode: ParamMode::Borrow,
+                        },
                         p.span,
                     );
                 }

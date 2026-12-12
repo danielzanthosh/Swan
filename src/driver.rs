@@ -173,17 +173,16 @@ fn run_with_base(
 
     let main_sym = interner.intern("main");
     if let Some(&main_def) = resolution.functions_by_name.get(&main_sym) {
-        if let Some(&main_ty_id) = tc.def_types.get(&main_def) {
-            if let Type::Function { params, ret } = tc.types.get(main_ty_id) {
-                if !params.is_empty() || *ret != tc.types.unit {
-                    let span = resolution.def(main_def).span;
-                    diags.push(Diagnostic::error(
-                        "E0400",
-                        "`main` function must have signature `main()` returning `Unit`",
-                        span,
-                    ));
-                }
-            }
+        if let Some(&main_ty_id) = tc.def_types.get(&main_def)
+            && let Type::Function { params, ret } = tc.types.get(main_ty_id)
+            && (!params.is_empty() || *ret != tc.types.unit)
+        {
+            let span = resolution.def(main_def).span;
+            diags.push(Diagnostic::error(
+                "E0400",
+                "`main` function must have signature `main()` returning `Unit`",
+                span,
+            ));
         }
     } else if !diags.has_errors() {
         diags.push(Diagnostic::error(
@@ -197,9 +196,8 @@ fn run_with_base(
         return Err(diags.render_all(&sources));
     }
 
-    interpret_main(&program, &resolution, &interner, main_sym, output).map_err(|err| {
-        Diagnostic::error("R0001", err.message, err.span).render(&sources)
-    })?;
+    interpret_main(&program, &resolution, &interner, main_sym, output)
+        .map_err(|err| Diagnostic::error("R0001", err.message, err.span).render(&sources))?;
 
     Ok(())
 }

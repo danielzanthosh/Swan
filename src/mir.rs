@@ -123,7 +123,12 @@ impl<'a> MirBuilder<'a> {
         self.blocks[bb.0].terminator = term;
     }
 
-    fn lower_block(&mut self, block: &Block, mut bb: BasicBlockId, move_tail: bool) -> BasicBlockId {
+    fn lower_block(
+        &mut self,
+        block: &Block,
+        mut bb: BasicBlockId,
+        move_tail: bool,
+    ) -> BasicBlockId {
         for stmt in &block.stmts {
             bb = self.lower_stmt(stmt, bb);
         }
@@ -273,7 +278,8 @@ impl<'a> MirBuilder<'a> {
                 if let ExprKind::Var(_) = object.kind
                     && let Some(&obj_def) = self.resolution.node_to_def.get(&object.id)
                     && self.resolution.def(obj_def).kind == DefKind::Module
-                    && let Some(&(fn_def, _)) = self.resolution.module_exports.get(&(obj_def, *field))
+                    && let Some(&(fn_def, _)) =
+                        self.resolution.module_exports.get(&(obj_def, *field))
                 {
                     return self
                         .resolution

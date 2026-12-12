@@ -3,7 +3,11 @@ use crate::diagnostics::{Diagnostic, DiagnosticBag};
 use crate::lexer::{Token, TokenKind};
 use crate::source::{Span, StringInterner, Symbol};
 
-pub fn parse(tokens: &[Token], interner: &mut StringInterner, diags: &mut DiagnosticBag) -> Program {
+pub fn parse(
+    tokens: &[Token],
+    interner: &mut StringInterner,
+    diags: &mut DiagnosticBag,
+) -> Program {
     parse_with_id_start(tokens, interner, diags, 0).0
 }
 
@@ -256,19 +260,18 @@ impl<'a> Parser<'a> {
                 self.bump();
                 if *self.peek_kind() != TokenKind::RParen {
                     loop {
-                        let (fname, fstart, ty) =
-                            if matches!(self.peek_kind(), TokenKind::Ident(_))
-                                && *self.peek_n(1) == TokenKind::Colon
-                            {
-                                let (fnm, fsp) = self.expect_ident("expected field name")?;
-                                self.bump(); // :
-                                let ty = self.parse_type_expr()?;
-                                (Some(fnm), fsp, ty)
-                            } else {
-                                let sp = self.peek().span;
-                                let ty = self.parse_type_expr()?;
-                                (None, sp, ty)
-                            };
+                        let (fname, fstart, ty) = if matches!(self.peek_kind(), TokenKind::Ident(_))
+                            && *self.peek_n(1) == TokenKind::Colon
+                        {
+                            let (fnm, fsp) = self.expect_ident("expected field name")?;
+                            self.bump(); // :
+                            let ty = self.parse_type_expr()?;
+                            (Some(fnm), fsp, ty)
+                        } else {
+                            let sp = self.peek().span;
+                            let ty = self.parse_type_expr()?;
+                            (None, sp, ty)
+                        };
                         let fend = ty.span();
                         fields.push(VariantField {
                             name: fname,
@@ -436,7 +439,10 @@ impl<'a> Parser<'a> {
             let start = self.bump().span;
             let elem = self.parse_type_expr()?;
             let end = self
-                .expect(&TokenKind::RBracket, "expected `]` after array element type")?
+                .expect(
+                    &TokenKind::RBracket,
+                    "expected `]` after array element type",
+                )?
                 .span;
             return Some(TypeExpr::Array {
                 elem: Box::new(elem),
@@ -465,7 +471,8 @@ impl<'a> Parser<'a> {
             if *self.peek_kind() == TokenKind::Comma {
                 self.bump();
                 let mut elems = vec![first];
-                while *self.peek_kind() != TokenKind::RParen && *self.peek_kind() != TokenKind::Eof {
+                while *self.peek_kind() != TokenKind::RParen && *self.peek_kind() != TokenKind::Eof
+                {
                     elems.push(self.parse_type_expr()?);
                     if *self.peek_kind() == TokenKind::Comma {
                         self.bump();
@@ -609,7 +616,9 @@ impl<'a> Parser<'a> {
     fn parse_stmt_or_expr(&mut self) -> Option<(StmtOrTail, bool)> {
         let stmt = match self.peek_kind() {
             TokenKind::Mut => Some(StmtOrTail::Stmt(self.parse_var_decl()?)),
-            TokenKind::Ident(_) if matches!(self.peek_n(1), TokenKind::ColonEq | TokenKind::Colon) => {
+            TokenKind::Ident(_)
+                if matches!(self.peek_n(1), TokenKind::ColonEq | TokenKind::Colon) =>
+            {
                 Some(StmtOrTail::Stmt(self.parse_var_decl()?))
             }
             TokenKind::Return => Some(StmtOrTail::Stmt(self.parse_return_stmt()?)),
@@ -1219,11 +1228,8 @@ impl<'a> Parser<'a> {
                 })
             }
             _ => {
-                self.diags.push(Diagnostic::error(
-                    "E0103",
-                    "expected expression",
-                    tok.span,
-                ));
+                self.diags
+                    .push(Diagnostic::error("E0103", "expected expression", tok.span));
                 None
             }
         }
@@ -1264,10 +1270,7 @@ impl<'a> Parser<'a> {
                 } else {
                     None
                 };
-                let pspan = ty
-                    .as_ref()
-                    .map(|t| nspan.merge(t.span()))
-                    .unwrap_or(nspan);
+                let pspan = ty.as_ref().map(|t| nspan.merge(t.span())).unwrap_or(nspan);
                 params.push(ClosureParam {
                     id: self.alloc_id(),
                     name,
@@ -1474,10 +1477,10 @@ impl<'a> Parser<'a> {
         let mut parts = Vec::new();
         let start_tok = self.bump();
         let start_span = start_tok.span;
-        if let TokenKind::StringStart(s) = start_tok.kind {
-            if !s.is_empty() {
-                parts.push(InterpPart::Literal(s));
-            }
+        if let TokenKind::StringStart(s) = start_tok.kind
+            && !s.is_empty()
+        {
+            parts.push(InterpPart::Literal(s));
         }
 
         loop {

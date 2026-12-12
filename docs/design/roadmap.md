@@ -1,78 +1,65 @@
-# Swan Development Roadmap & `0.0.1` Implementation Plan
+# Swan Development Roadmap
 
-> **Current Version:** Swan `0.1.0`  
-> **Completed:** Phase 0 (Spec & Architecture), Phase 1–3 (`0.0.1` Core), Phase 4 (`struct`/`impl`/`enum`/`match`, collections, closures, pipelines, generics, `Option`/`Result` + `?`, multi-file `import`/`pub`), Initial Phase 5 (MIR lowering + use-after-move checker), and Initial Phase 7 (`swan fmt`, `swan lsp`, VS Code & Zed extensions).  
-> **Next Milestone:** Phase 5 Borrow Checker (exclusivity/lifetimes) & Phase 6 LLVM Native Codegen.
-
----
-
-## 1. Swan `0.0.1` Goal
-
-Deliver a small, rock-solid, end-to-end working compiler frontend and tree-walking interpreter supporting `swan run <file>` and `swan check <file>`, capable of executing the target program:
-
-```swan
-factorial(n: Int) -> Int {
-    if n <= 1 {
-        return 1
-    }
-
-    n * factorial(n - 1)
-}
-
-main() {
-    result := factorial(5)
-    print(result)
-}
-```
-Expected output: `120`.
+> **Current Version:** `0.1.0` (Pre-Alpha)  
+> **Execution Engine:** Tree-walking interpreter (LLVM native compilation is **not yet implemented**).
 
 ---
 
-## 2. Swan `0.0.1` Task Breakdown (Vertical Slice)
+## Status Taxonomy
 
-Each task produces a tested, self-contained module before moving to the next.
-
-### Task 1: Workspace & Core Infrastructure
-- Initialize Cargo workspace (`Cargo.toml`) with `compiler/` crates/modules and `tools/swan-cli` (or single `swan` binary crate with clean internal modules for `0.0.1` simplicity—recommended until crate boundaries stabilize).
-- Implement `SourceMap`, `FileId`, `Span`, `StringInterner`, and `Diagnostic` renderer (terminal output with file, line:col, source snippet, and caret underline).
-- **Tests**: Unit tests for `Span` line/column mapping and diagnostic formatting.
-
-### Task 2: Lexer (`compiler/lexer`)
-- Implement UTF-8 scanner, keyword lookup, integer/float/bool/char/string literals, nestable `/* ... */` comments, and `\(...)` string interpolation tokenization.
-- Implement newline elision rules (`TokenKind::Newline`).
-- **Tests**: Positive token-stream tests, string interpolation nesting tests, invalid token/unterminated string negative tests.
-
-### Task 3: AST & Parser (`compiler/ast`, `compiler/parser`)
-- Define `Program`, `Item::Function`, `Stmt`, `Expr`, `TypeExpr`, each with `NodeId` and `Span`.
-- Implement Recursive Descent + Pratt Expression Parser matching `docs/specification/grammar.md` (for `0.0.1` subset).
-- Implement error recovery so multiple syntax errors are reported cleanly.
-- **Tests**: AST snapshot/structural tests for functions, `:=` / `mut`, `if`/`else`, `while`, `return`/`break`/`continue`, operator precedence, and invalid syntax tests.
-
-### Task 4: Name Resolution (`compiler/name_resolution`)
-- Pass 1: Collect top-level function `DefId`s and built-in `print`.
-- Pass 2: Resolve local variables, `mut` flags, inner-block shadowing, same-scope redeclaration errors, and loop-context validation for `break`/`continue`.
-- **Tests**: Undefined variable, duplicate same-scope `:=`, `break` outside loop, mutual recursion resolution.
-
-### Task 5: Static Type Checker (`compiler/typecheck`)
-- Implement `TypeTable`, `TypeId`, and local type checking/inference for `Int`, `Float`, `Bool`, `String`, `Char`, `Unit`.
-- Enforce: no implicit `Int`/`Float` mixing, `Bool`-only conditions, `mut` required for assignment, explicit return/tail-expression type matching, and all-paths-return checking.
-- **Tests**: Type mismatch errors, immutable assignment errors, missing return path errors, valid `factorial` type check.
-
-### Task 6: Tree-Walking Interpreter (`compiler/interpreter`)
-- Implement `Value`, `Frame` call stack, `Flow` unwinding (`Return`, `Break`, `Continue`), checked arithmetic/division-by-zero traps, recursion depth guard, and built-in `print`.
-- **Tests**: End-to-end execution tests for `factorial(5)`, Fibonacci, loops, string interpolation, short-circuit `&&`/`||`, and runtime error tests (divide by zero).
-
-### Task 7: CLI (`swan run` & `swan check`) & Examples
-- Build CLI entrypoint:
-  - `swan check <file.swan>`: runs Lexer -> Parser -> Name Resolution -> Type Checker.
-  - `swan run <file.swan>`: runs `check`, then executes `main()` via the Interpreter.
-- Add `examples/factorial.swan` and `examples/hello.swan`, plus automated integration tests invoking the CLI.
+- **`[Implemented]`**: Implemented in `src/` and verified by automated tests.
+- **`[Partially Implemented]`**: Core foundation exists, with remaining work noted explicitly.
+- **`[Specified]`**: Defined in `docs/specification/`, not yet implemented.
+- **`[Proposed]`**: Design direction under evaluation.
+- **`[Speculative]`**: Long-term research area; no implementation commitment yet.
 
 ---
 
-## 3. Post-`0.0.1` Milestones (High-Level)
+## 1. Completed Milestones
 
-- **Phase 4 (`0.1.x`)**: `struct`, `enum`, `match` (with exhaustiveness), arrays/tuples, closures, `Result`/`Option` + `?`, modules & `pub`.
-- **Phase 5 (`0.2.x`)**: MIR lowering + Adaptive Ownership & Borrow Checker + deterministic `Drop`.
-- **Phase 6 (`0.3.x`)**: LLVM IR lowering, native object generation, linking, and semantic-equivalence test suite.
-- **Phase 7–8**: `swan fmt`, `swan test`, LSP, standard library expansion, concurrency.
+### Phase 0: Language Research & Specification (`[Implemented]`)
+- Core specification v0.1 (`docs/specification/`), EBNF grammar, compiler/interpreter architecture, and ADRs (`ADR-001` through `ADR-009`).
+
+### Phase 1–3: Swan `0.0.1` Vertical Slice (`[Implemented]`)
+- Lexer (UTF-8, nestable `/* ... */`, `\(...)` string interpolation, newline elision).
+- Recursive-descent + operator-precedence parser (`NodeId`, `Span`, error recovery).
+- Two-pass name resolution (`ResolutionMap`, mutual recursion, shadowing rules, loop-context checks).
+- Static type checker (`Int`, `Float`, `Bool`, `Char`, `String`, `Unit`, `Never`, strict numeric rules).
+- Tree-walking interpreter with checked integer arithmetic, division-by-zero traps, and recursion depth guard.
+
+### Phase 4: Core Data Types, Functions & Modules (`[Implemented]`)
+- `struct`, `impl` methods (`self`), `enum` with associated values, `match` with exhaustiveness checking.
+- Arrays (`[T]`, indexing, `.len()`, `.push()`), tuples (`(T1, T2)`), ranges (`..`, `..=`), `for ... in`, and `loop`.
+- First-class functions, closures (`=>`), and data-first pipelines (`|>`).
+- Generic functions/structs/enums, prelude `Option<T>` / `Result<T, E>`, and `?` error propagation.
+- Multi-file `import` and `pub` visibility enforcement.
+
+---
+
+## 2. Current Development Milestone (`0.1.x` Correctness & Tooling)
+
+- **MIR Lowering (`src/mir.rs`)** (`[Implemented]`): Explicit CFG basic blocks with `Goto` / `Branch` / `Return` terminators for `while`, `loop`, `for`, `if`/`else`, `break`, and `continue`.
+- **Ownership & Move Analysis (`src/ownership.rs`)** (`[Partially Implemented]`):
+  - `[Implemented]`: Worklist-based fixed-point dataflow analysis detecting use-after-move (`E0382`), borrow-by-default vs. `own` parameter ownership transfer, and illegal moves out of borrowed parameters (`E0383`).
+  - `[Not Yet Implemented]`: Aliasing-XOR-mutability borrow checker for active references, lifetime inference across return values, and automatic `Drop` insertion.
+- **Developer Tooling** (`[Implemented]`):
+  - `swan new`, `swan run`, `swan check`, `swan test`, `swan fmt` (AST-based), `swan lsp` (zero-dependency stdio LSP), plus VS Code and Zed extensions.
+
+---
+
+## 3. Upcoming Milestones
+
+- **Phase 5 (`0.2.0`) — Full Borrow Checker & `Drop`** (`[Specified]`): Active borrow tracking, aliasing-XOR-mutability, lifetime elision/inference, and deterministic `Drop` insertion in MIR.
+- **Phase 6 (`0.3.0`) — Native Compilation via LLVM** (`[Proposed]`): MIR-to-LLVM IR lowering, native object generation, linking, and semantic-equivalence testing against the interpreter.
+
+---
+
+## 4. Long-Term Goals
+
+- **Phase 7 (`0.4.0+`) — Ecosystem & Standard Library** (`[Proposed]`): Traits/protocols, `std` (`io`, `fs`, `collections`, `math`, `testing`), package manager, and `swan doc`.
+
+---
+
+## 5. Deferred or Speculative Features
+
+- **Phase 8 — Concurrency & UI** (`[Speculative]`): Structured concurrency, `async`/`await`, data-race prevention, WebAssembly target, and declarative UI components.

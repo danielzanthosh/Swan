@@ -151,10 +151,14 @@ mod tests {
     fn render_diagnostic_includes_caret_and_help() {
         let mut sm = SourceMap::new();
         let fid = sm.add_file("main.swan", "x := 10\nx = 20");
-        let diag = Diagnostic::error("E0384", "cannot assign twice to immutable variable `x`", Span::new(fid, 8, 9))
-            .with_label("cannot assign")
-            .with_note(Span::new(fid, 0, 1), "first binding here")
-            .with_help("consider making this binding mutable: `mut x`");
+        let diag = Diagnostic::error(
+            "E0384",
+            "cannot assign twice to immutable variable `x`",
+            Span::new(fid, 8, 9),
+        )
+        .with_label("cannot assign")
+        .with_note(Span::new(fid, 0, 1), "first binding here")
+        .with_help("consider making this binding mutable: `mut x`");
         let rendered = diag.render(&sm);
         assert!(rendered.contains("error[E0384]"));
         assert!(rendered.contains("main.swan:2:1"));

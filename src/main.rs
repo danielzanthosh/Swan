@@ -7,9 +7,7 @@ use std::process;
 use swan::driver::{check_file, run_file, run_test_file};
 use swan::fmt::format_source;
 use swan::lsp::run_stdio_lsp;
-use swan::project::{
-    collect_test_files, create_new_project, find_project_root, load_manifest,
-};
+use swan::project::{collect_test_files, create_new_project, find_project_root, load_manifest};
 
 fn print_usage() {
     eprintln!("Swan 0.1.0");

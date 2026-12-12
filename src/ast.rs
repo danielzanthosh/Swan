@@ -128,10 +128,22 @@ pub enum TypeExpr {
         type_args: Vec<TypeExpr>,
         span: Span,
     },
-    Array { elem: Box<TypeExpr>, span: Span },
-    Tuple { elems: Vec<TypeExpr>, span: Span },
-    Function { params: Vec<TypeExpr>, ret: Box<TypeExpr>, span: Span },
-    Unit { span: Span },
+    Array {
+        elem: Box<TypeExpr>,
+        span: Span,
+    },
+    Tuple {
+        elems: Vec<TypeExpr>,
+        span: Span,
+    },
+    Function {
+        params: Vec<TypeExpr>,
+        ret: Box<TypeExpr>,
+        span: Span,
+    },
+    Unit {
+        span: Span,
+    },
 }
 
 #[derive(Debug, Clone)]

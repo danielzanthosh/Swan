@@ -251,12 +251,11 @@ impl<'a> Lexer<'a> {
     }
 
     fn push_token(&mut self, kind: TokenKind, start: usize, end: usize) {
-        if kind.suppresses_preceding_newline() {
-            if let Some(last) = self.tokens.last() {
-                if last.kind == TokenKind::Newline {
-                    self.tokens.pop();
-                }
-            }
+        if kind.suppresses_preceding_newline()
+            && let Some(last) = self.tokens.last()
+            && last.kind == TokenKind::Newline
+        {
+            self.tokens.pop();
         }
         self.tokens.push(Token {
             kind,
@@ -644,7 +643,10 @@ impl<'a> Lexer<'a> {
             }
         }
 
-        let cleaned: String = self.src[start..self.pos].chars().filter(|&c| c != '_').collect();
+        let cleaned: String = self.src[start..self.pos]
+            .chars()
+            .filter(|&c| c != '_')
+            .collect();
         if is_float {
             match cleaned.parse::<f64>() {
                 Ok(val) => self.push_token(TokenKind::FloatLit(val), start, self.pos),
@@ -708,10 +710,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_escape(&mut self, esc_start: usize) -> Option<char> {
-        let ch = match self.bump_char() {
-            Some(c) => c,
-            None => return None,
-        };
+        let ch = self.bump_char()?;
         match ch {
             'n' => Some('\n'),
             'r' => Some('\r'),

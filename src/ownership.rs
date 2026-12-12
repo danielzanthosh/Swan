@@ -207,7 +207,10 @@ fn check_body(
     }
 }
 
-fn merge_states(target: &mut HashMap<DefId, VarState>, incoming: &HashMap<DefId, VarState>) -> bool {
+fn merge_states(
+    target: &mut HashMap<DefId, VarState>,
+    incoming: &HashMap<DefId, VarState>,
+) -> bool {
     let mut changed = false;
     for (&def_id, &inc_state) in incoming {
         match target.get(&def_id).copied() {
@@ -335,7 +338,8 @@ main() {
 
     #[test]
     fn handles_large_cfg_exceeding_16_blocks() {
-        let mut src = String::from("consume(own s: String) { print(s) }\nmain() {\n    mut s := \"x\"\n");
+        let mut src =
+            String::from("consume(own s: String) { print(s) }\nmain() {\n    mut s := \"x\"\n");
         for i in 0..25 {
             src.push_str(&format!("    if {} < 10 {{ s = \"y\" }}\n", i));
         }

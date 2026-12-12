@@ -3,7 +3,7 @@
 > **Write at the level you think. Control at the level you need.**
 
 **Version:** `0.1.0` (Pre-Alpha)  
-**Implementation:** Rust compiler frontend, MIR ownership/use-after-move checker, tree-walking interpreter, formatter, and zero-dependency Language Server (`swan lsp`).
+**Execution Model:** Currently executed via a **tree-walking interpreter** after static type checking and MIR ownership/move analysis. Native compilation via LLVM is planned for Phase 6 and is not yet implemented.
 
 ---
 
@@ -14,8 +14,8 @@
 - **Data Modeling & Pattern Matching**: `struct`, `impl` methods (`self`), `enum` with associated values, `match` expressions with compile-time exhaustiveness checking.
 - **Collections & Functional**: Arrays (`[T]`, indexing, `.len()`, `.push()`), tuples (`(T1, T2)`, `.0`), closures (`x => x + 1`), and data-first pipelines (`|>`).
 - **Generics & Error Handling**: Generic functions/structs/enums, prelude `Option<T>` (`Some`, `None`) and `Result<T, E>` (`Ok`, `Err`), and `?` error propagation.
-- **Modules & Ownership**: Multi-file `import` with `pub` visibility enforcement, MIR lowering, and compile-time use-after-move (`E0382`) checking with adaptive borrowing for read-only built-ins.
-- **Tooling**: `swan run`, `swan check`, `swan fmt`, `swan lsp`, plus [VS Code](editors/vscode/README.md) and [Zed](editors/zed/README.md) extensions.
+- **Modules & Ownership**: Multi-file `import` with `pub` visibility enforcement, CFG MIR lowering, borrow-by-default parameters with explicit `own` ownership transfer, and fixed-point use-after-move (`E0382`) / borrowed-move (`E0383`) checking. *(Full aliasing-XOR-mutability borrow checking and `Drop` are planned for Phase 5.)*
+- **Tooling**: `swan new`, `swan run`, `swan check`, `swan test`, `swan fmt` (AST-based), `swan lsp` (stdio LSP), plus [VS Code](editors/vscode/README.md) and [Zed](editors/zed/README.md) extensions.
 
 ---
 
@@ -41,8 +41,9 @@ swan run examples/factorial.swan
 *(Swan's compiler is implemented in Rust; Swan projects themselves contain zero Rust files.)*
 
 ```bash
-cargo +stable-x86_64-pc-windows-gnu test
-cargo +stable-x86_64-pc-windows-gnu install --path . --root "$LOCALAPPDATA\swan"
+cargo test
+cargo build --release
+cargo install --path .
 ```
 
 ---

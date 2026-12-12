@@ -185,10 +185,10 @@ pub fn interpret_function<'a>(
             }
             Item::Import(imp) => {
                 for sub in &imp.items {
-                    if let Item::Function(f) = sub {
-                        if let Some(&def_id) = resolution.node_to_def.get(&f.id) {
-                            fn_map.insert(def_id, f);
-                        }
+                    if let Item::Function(f) = sub
+                        && let Some(&def_id) = resolution.node_to_def.get(&f.id)
+                    {
+                        fn_map.insert(def_id, f);
                     }
                 }
             }
@@ -241,7 +241,7 @@ impl<'a, 'w> Interpreter<'a, 'w> {
             });
         }
         let mut frame = HashMap::new();
-        for (param, val) in func.params.iter().zip(args.into_iter()) {
+        for (param, val) in func.params.iter().zip(args) {
             if let Some(&def_id) = self.resolution.node_to_def.get(&param.id) {
                 frame.insert(def_id, val);
             }
@@ -323,10 +323,7 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 Ok(Flow::Value(Value::Unit))
             }
             Stmt::For {
-                var_id,
-                iter,
-                body,
-                ..
+                var_id, iter, body, ..
             } => {
                 let iter_val = match self.eval_expr(iter)? {
                     Flow::Value(v) => v,
@@ -371,15 +368,15 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 if def_info.kind == DefKind::Function {
                     return Ok(Flow::Value(Value::Function(def_id)));
                 }
-                if def_info.kind == DefKind::EnumVariant {
-                    if let Some(&(enum_def, _)) = self.resolution.prelude_variants.get(&def_info.name)
-                    {
-                        return Ok(Flow::Value(Value::Enum {
-                            def_id: enum_def,
-                            variant: def_info.name,
-                            fields: Vec::new(),
-                        }));
-                    }
+                if def_info.kind == DefKind::EnumVariant
+                    && let Some(&(enum_def, _)) =
+                        self.resolution.prelude_variants.get(&def_info.name)
+                {
+                    return Ok(Flow::Value(Value::Enum {
+                        def_id: enum_def,
+                        variant: def_info.name,
+                        fields: Vec::new(),
+                    }));
                 }
                 let val = self
                     .frames
@@ -568,60 +565,57 @@ impl<'a, 'w> Interpreter<'a, 'w> {
             }
             ExprKind::FieldAccess { object, field, .. } => {
                 // Enum unit variant construction: `Status.Pending`
-                if let ExprKind::Var(_) = object.kind {
-                    if let Some(&def_id) = self.resolution.node_to_def.get(&object.id) {
-                        if self.resolution.def(def_id).kind == DefKind::Enum {
-                            return Ok(Flow::Value(Value::Enum {
-                                def_id,
-                                variant: *field,
-                                fields: Vec::new(),
-                            }));
-                        }
-                    }
+                if let ExprKind::Var(_) = object.kind
+                    && let Some(&def_id) = self.resolution.node_to_def.get(&object.id)
+                    && self.resolution.def(def_id).kind == DefKind::Enum
+                {
+                    return Ok(Flow::Value(Value::Enum {
+                        def_id,
+                        variant: *field,
+                        fields: Vec::new(),
+                    }));
                 }
                 let obj_val = match self.eval_expr(object)? {
                     Flow::Value(v) => v,
                     other => return Ok(other),
                 };
                 match obj_val {
-                    Value::Struct { fields, .. } => {
-                        Ok(Flow::Value(fields[field].clone()))
-                    }
+                    Value::Struct { fields, .. } => Ok(Flow::Value(fields[field].clone())),
                     _ => unreachable!("typechecked field access"),
                 }
             }
             ExprKind::Call { callee, args } => {
                 // Check for Enum variant constructor call `Status.Failed("msg")` or method call `obj.method(args)`
                 if let ExprKind::FieldAccess { object, field, .. } = &callee.kind {
-                    if let ExprKind::Var(_) = object.kind {
-                        if let Some(&def_id) = self.resolution.node_to_def.get(&object.id) {
-                            if self.resolution.def(def_id).kind == DefKind::Module {
-                                let (fn_def, _) = self.resolution.module_exports[&(def_id, *field)];
-                                let mut eval_args = Vec::with_capacity(args.len());
-                                for arg in args {
-                                    match self.eval_expr(arg)? {
-                                        Flow::Value(v) => eval_args.push(v),
-                                        other => return Ok(other),
-                                    }
+                    if let ExprKind::Var(_) = object.kind
+                        && let Some(&def_id) = self.resolution.node_to_def.get(&object.id)
+                    {
+                        if self.resolution.def(def_id).kind == DefKind::Module {
+                            let (fn_def, _) = self.resolution.module_exports[&(def_id, *field)];
+                            let mut eval_args = Vec::with_capacity(args.len());
+                            for arg in args {
+                                match self.eval_expr(arg)? {
+                                    Flow::Value(v) => eval_args.push(v),
+                                    other => return Ok(other),
                                 }
-                                let func = self.functions[&fn_def];
-                                let ret = self.call_function(func, eval_args, expr.span)?;
-                                return Ok(Flow::Value(ret));
                             }
-                            if self.resolution.def(def_id).kind == DefKind::Enum {
-                                let mut eval_args = Vec::with_capacity(args.len());
-                                for arg in args {
-                                    match self.eval_expr(arg)? {
-                                        Flow::Value(v) => eval_args.push(v),
-                                        other => return Ok(other),
-                                    }
+                            let func = self.functions[&fn_def];
+                            let ret = self.call_function(func, eval_args, expr.span)?;
+                            return Ok(Flow::Value(ret));
+                        }
+                        if self.resolution.def(def_id).kind == DefKind::Enum {
+                            let mut eval_args = Vec::with_capacity(args.len());
+                            for arg in args {
+                                match self.eval_expr(arg)? {
+                                    Flow::Value(v) => eval_args.push(v),
+                                    other => return Ok(other),
                                 }
-                                return Ok(Flow::Value(Value::Enum {
-                                    def_id,
-                                    variant: *field,
-                                    fields: eval_args,
-                                }));
                             }
+                            return Ok(Flow::Value(Value::Enum {
+                                def_id,
+                                variant: *field,
+                                fields: eval_args,
+                            }));
                         }
                     }
 
@@ -808,7 +802,7 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                         span: call_span,
                     });
                 }
-                for (pdef, val) in params.into_iter().zip(args.into_iter()) {
+                for (pdef, val) in params.into_iter().zip(args) {
                     env.insert(pdef, val);
                 }
                 self.frames.push(env);
@@ -830,7 +824,11 @@ impl<'a, 'w> Interpreter<'a, 'w> {
         rhs_val: Value,
         span: Span,
     ) -> Result<Flow, RuntimeError> {
-        if let ExprKind::Index { target: arr_expr, index } = target.kind.clone() {
+        if let ExprKind::Index {
+            target: arr_expr,
+            index,
+        } = target.kind.clone()
+        {
             let idx = match self.eval_expr(&index)? {
                 Flow::Value(Value::Int(i)) => i,
                 Flow::Value(_) => unreachable!("typechecked Int"),
@@ -1012,18 +1010,27 @@ impl<'a, 'w> Interpreter<'a, 'w> {
     ) -> Result<Value, RuntimeError> {
         match (lhs, rhs) {
             (Value::Int(a), Value::Int(b)) => match op {
-                BinaryOp::Add => a.checked_add(b).map(Value::Int).ok_or_else(|| RuntimeError {
-                    message: "integer overflow in addition".into(),
-                    span,
-                }),
-                BinaryOp::Sub => a.checked_sub(b).map(Value::Int).ok_or_else(|| RuntimeError {
-                    message: "integer overflow in subtraction".into(),
-                    span,
-                }),
-                BinaryOp::Mul => a.checked_mul(b).map(Value::Int).ok_or_else(|| RuntimeError {
-                    message: "integer overflow in multiplication".into(),
-                    span,
-                }),
+                BinaryOp::Add => a
+                    .checked_add(b)
+                    .map(Value::Int)
+                    .ok_or_else(|| RuntimeError {
+                        message: "integer overflow in addition".into(),
+                        span,
+                    }),
+                BinaryOp::Sub => a
+                    .checked_sub(b)
+                    .map(Value::Int)
+                    .ok_or_else(|| RuntimeError {
+                        message: "integer overflow in subtraction".into(),
+                        span,
+                    }),
+                BinaryOp::Mul => a
+                    .checked_mul(b)
+                    .map(Value::Int)
+                    .ok_or_else(|| RuntimeError {
+                        message: "integer overflow in multiplication".into(),
+                        span,
+                    }),
                 BinaryOp::Div => {
                     if b == 0 {
                         return Err(RuntimeError {
@@ -1031,10 +1038,12 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                             span,
                         });
                     }
-                    a.checked_div(b).map(Value::Int).ok_or_else(|| RuntimeError {
-                        message: "integer overflow in division".into(),
-                        span,
-                    })
+                    a.checked_div(b)
+                        .map(Value::Int)
+                        .ok_or_else(|| RuntimeError {
+                            message: "integer overflow in division".into(),
+                            span,
+                        })
                 }
                 BinaryOp::Rem => {
                     if b == 0 {
@@ -1043,10 +1052,12 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                             span,
                         });
                     }
-                    a.checked_rem(b).map(Value::Int).ok_or_else(|| RuntimeError {
-                        message: "integer overflow in remainder".into(),
-                        span,
-                    })
+                    a.checked_rem(b)
+                        .map(Value::Int)
+                        .ok_or_else(|| RuntimeError {
+                            message: "integer overflow in remainder".into(),
+                            span,
+                        })
                 }
                 BinaryOp::Eq => Ok(Value::Bool(a == b)),
                 BinaryOp::Ne => Ok(Value::Bool(a != b)),

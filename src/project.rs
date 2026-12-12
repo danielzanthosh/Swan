@@ -81,7 +81,8 @@ impl SwanManifest {
             }
         }
 
-        let name = name.ok_or_else(|| "error: missing required field `name` in swan.toml\n".to_owned())?;
+        let name =
+            name.ok_or_else(|| "error: missing required field `name` in swan.toml\n".to_owned())?;
         if !is_valid_project_name(&name) {
             return Err(format!(
                 "error: invalid `name` `{}` in swan.toml (use letters, digits, `_`, or `-`)\n",
@@ -89,8 +90,8 @@ impl SwanManifest {
             ));
         }
 
-        let version =
-            version.ok_or_else(|| "error: missing required field `version` in swan.toml\n".to_owned())?;
+        let version = version
+            .ok_or_else(|| "error: missing required field `version` in swan.toml\n".to_owned())?;
         if !is_valid_semver(&version) {
             return Err(format!(
                 "error: invalid `version` `{}` in swan.toml (expected MAJOR.MINOR.PATCH)\n",
@@ -98,8 +99,8 @@ impl SwanManifest {
             ));
         }
 
-        let entry =
-            entry.ok_or_else(|| "error: missing required field `entry` in swan.toml\n".to_owned())?;
+        let entry = entry
+            .ok_or_else(|| "error: missing required field `entry` in swan.toml\n".to_owned())?;
         validate_entry_path(&entry)?;
 
         Ok(Self {
@@ -201,7 +202,10 @@ fn validate_entry_path(entry: &str) -> Result<(), String> {
         ));
     }
     for comp in p.components() {
-        if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
+        if matches!(
+            comp,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        ) {
             return Err(format!(
                 "error: `entry` path `{}` in swan.toml cannot escape project root\n",
                 entry
@@ -327,20 +331,24 @@ mod tests {
 
     #[test]
     fn rejects_unknown_field_with_line_number() {
-        let err = SwanManifest::parse("name = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.swan\"\nfoo = \"bar\"\n")
-            .expect_err("unknown field");
+        let err = SwanManifest::parse(
+            "name = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.swan\"\nfoo = \"bar\"\n",
+        )
+        .expect_err("unknown field");
         assert!(err.contains("unknown field `foo`"));
         assert!(err.contains("line 4"));
     }
 
     #[test]
     fn rejects_invalid_semver_and_traversal_entry() {
-        let err_ver = SwanManifest::parse("name = \"demo\"\nversion = \"1.0\"\nentry = \"src/main.swan\"\n")
-            .expect_err("bad semver");
+        let err_ver =
+            SwanManifest::parse("name = \"demo\"\nversion = \"1.0\"\nentry = \"src/main.swan\"\n")
+                .expect_err("bad semver");
         assert!(err_ver.contains("version"));
 
-        let err_path = SwanManifest::parse("name = \"demo\"\nversion = \"0.1.0\"\nentry = \"../evil.swan\"\n")
-            .expect_err("traversal");
+        let err_path =
+            SwanManifest::parse("name = \"demo\"\nversion = \"0.1.0\"\nentry = \"../evil.swan\"\n")
+                .expect_err("traversal");
         assert!(err_path.contains("escape project root"));
     }
 }

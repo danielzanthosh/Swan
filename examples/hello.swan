@@ -1,0 +1,14 @@
+greet(name: String) -> String {
+    "Hello, \(name)!"
+}
+
+main() {
+    msg := greet("Swan")
+    print(msg)
+
+    mut count := 0
+    while count < 3 {
+        count += 1
+        print("Step \(count)")
+    }
+}

@@ -1,0 +1,7 @@
+[package]
+name = "swan"
+version = "0.0.1"
+edition = "2024"
+description = "The Swan Programming Language compiler and interpreter"
+
+[dependencies]

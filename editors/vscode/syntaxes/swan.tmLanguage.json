@@ -1,0 +1,135 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Swan",
+  "scopeName": "source.swan",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#chars" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#booleans" },
+    { "include": "#types" },
+    { "include": "#functions" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.swan",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.swan",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "patterns": [
+            { "include": "#comments" }
+          ]
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.swan",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "meta.embedded.line.swan",
+          "begin": "\\\\\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "0": { "name": "punctuation.section.interpolation.begin.swan" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.section.interpolation.end.swan" }
+          },
+          "patterns": [
+            { "include": "$self" }
+          ]
+        },
+        {
+          "name": "constant.character.escape.swan",
+          "match": "\\\\([nrt\\\\\"'0]|u\\{[0-9a-fA-F]+\\})"
+        }
+      ]
+    },
+    "chars": {
+      "name": "string.quoted.single.swan",
+      "match": "'(\\\\([nrt\\\\\"'0]|u\\{[0-9a-fA-F]+\\})|[^'\\\\])'"
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.swan",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.swan",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.swan",
+          "match": "\\b0[oO][0-7_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.swan",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.swan",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.swan",
+          "match": "\\b(if|else|match|while|for|in|loop|return|break|continue)\\b"
+        },
+        {
+          "name": "keyword.declaration.swan",
+          "match": "\\b(struct|enum|trait|impl|type|const|mod|import|pub|as)\\b"
+        },
+        {
+          "name": "storage.modifier.swan",
+          "match": "\\b(mut|self|unsafe|async|await)\\b"
+        }
+      ]
+    },
+    "booleans": {
+      "name": "constant.language.boolean.swan",
+      "match": "\\b(true|false)\\b"
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.swan",
+          "match": "\\b(Int|Float|Bool|Char|String|Unit|Never|Option|Result)\\b"
+        },
+        {
+          "name": "entity.name.type.swan",
+          "match": "\\b[A-Z][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.swan",
+          "match": "\\bprint\\b(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.function.swan",
+          "match": "\\b[a-z_][a-zA-Z0-9_]*\\b(?=\\s*\\()"
+        }
+      ]
+    },
+    "operators": {
+      "name": "keyword.operator.swan",
+      "match": "(:=|->|=>|\\|>|&&|\\|\\||==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|\\.\\.=?|[+\\-*/%<>=!?])"
+    }
+  }
+}

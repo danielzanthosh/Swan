@@ -1,0 +1,1121 @@
+use std::collections::HashMap;
+use std::fmt;
+use std::io::Write;
+
+use crate::ast::*;
+use crate::resolve::{DefId, DefKind, ResolutionMap};
+use crate::source::{Span, StringInterner, Symbol};
+
+const MAX_CALL_DEPTH: usize = 1024;
+
+#[derive(Clone, Debug)]
+pub enum Value {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Char(char),
+    String(String),
+    Array(Vec<Value>),
+    Tuple(Vec<Value>),
+    Range {
+        start: i64,
+        end: i64,
+        inclusive: bool,
+    },
+    Struct {
+        def_id: DefId,
+        fields: HashMap<Symbol, Value>,
+    },
+    Enum {
+        def_id: DefId,
+        variant: Symbol,
+        fields: Vec<Value>,
+    },
+    Function(DefId),
+    Closure {
+        params: Vec<DefId>,
+        body: Box<Expr>,
+        env: HashMap<DefId, Value>,
+    },
+    Unit,
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Float(a), Value::Float(b)) => a == b,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Char(a), Value::Char(b)) => a == b,
+            (Value::String(a), Value::String(b)) => a == b,
+            (Value::Array(a), Value::Array(b)) => a == b,
+            (Value::Tuple(a), Value::Tuple(b)) => a == b,
+            (
+                Value::Range {
+                    start: s1,
+                    end: e1,
+                    inclusive: i1,
+                },
+                Value::Range {
+                    start: s2,
+                    end: e2,
+                    inclusive: i2,
+                },
+            ) => s1 == s2 && e1 == e2 && i1 == i2,
+            (
+                Value::Struct {
+                    def_id: d1,
+                    fields: f1,
+                },
+                Value::Struct {
+                    def_id: d2,
+                    fields: f2,
+                },
+            ) => d1 == d2 && f1 == f2,
+            (
+                Value::Enum {
+                    def_id: d1,
+                    variant: v1,
+                    fields: f1,
+                },
+                Value::Enum {
+                    def_id: d2,
+                    variant: v2,
+                    fields: f2,
+                },
+            ) => d1 == d2 && v1 == v2 && f1 == f2,
+            (Value::Function(a), Value::Function(b)) => a == b,
+            (Value::Unit, Value::Unit) => true,
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Value::Int(v) => write!(f, "{}", v),
+            Value::Float(v) => write!(f, "{}", v),
+            Value::Bool(v) => write!(f, "{}", v),
+            Value::Char(v) => write!(f, "{}", v),
+            Value::String(v) => write!(f, "{}", v),
+            Value::Array(items) => {
+                write!(f, "[")?;
+                for (i, it) in items.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", it)?;
+                }
+                write!(f, "]")
+            }
+            Value::Tuple(items) => {
+                write!(f, "(")?;
+                for (i, it) in items.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", it)?;
+                }
+                write!(f, ")")
+            }
+            Value::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                if *inclusive {
+                    write!(f, "{}..={}", start, end)
+                } else {
+                    write!(f, "{}..{}", start, end)
+                }
+            }
+            Value::Struct { .. } => write!(f, "<struct>"),
+            Value::Enum { .. } => write!(f, "<enum>"),
+            Value::Function(_) | Value::Closure { .. } => write!(f, "<function>"),
+            Value::Unit => write!(f, "()"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RuntimeError {
+    pub message: String,
+    pub span: Span,
+}
+
+enum Flow {
+    Value(Value),
+    Return(Value),
+    Break,
+    Continue,
+}
+
+pub fn interpret_main<'a>(
+    program: &'a Program,
+    resolution: &'a ResolutionMap,
+    interner: &'a StringInterner,
+    main_sym: Symbol,
+    output: &mut dyn Write,
+) -> Result<Value, RuntimeError> {
+    let mut fn_map = HashMap::new();
+    for item in &program.items {
+        match item {
+            Item::Function(func) => {
+                if let Some(&def_id) = resolution.node_to_def.get(&func.id) {
+                    fn_map.insert(def_id, func);
+                }
+            }
+            Item::Impl(imp) => {
+                for method in &imp.methods {
+                    if let Some(&def_id) = resolution.node_to_def.get(&method.id) {
+                        fn_map.insert(def_id, method);
+                    }
+                }
+            }
+            Item::Import(imp) => {
+                for sub in &imp.items {
+                    if let Item::Function(f) = sub {
+                        if let Some(&def_id) = resolution.node_to_def.get(&f.id) {
+                            fn_map.insert(def_id, f);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let main_def = resolution
+        .functions_by_name
+        .get(&main_sym)
+        .copied()
+        .ok_or_else(|| RuntimeError {
+            message: "program has no `main` function".into(),
+            span: Span::new(crate::source::FileId(0), 0, 0),
+        })?;
+    let main_fn = fn_map[&main_def];
+    let mut interp = Interpreter {
+        functions: fn_map,
+        resolution,
+        interner,
+        frames: Vec::new(),
+        output,
+    };
+    interp.call_function(main_fn, Vec::new(), main_fn.span)
+}
+
+struct Interpreter<'a, 'w> {
+    functions: HashMap<DefId, &'a FnDecl>,
+    resolution: &'a ResolutionMap,
+    interner: &'a StringInterner,
+    frames: Vec<HashMap<DefId, Value>>,
+    output: &'w mut dyn Write,
+}
+
+impl<'a, 'w> Interpreter<'a, 'w> {
+    fn current_frame_mut(&mut self) -> &mut HashMap<DefId, Value> {
+        self.frames.last_mut().expect("active call frame")
+    }
+
+    fn call_function(
+        &mut self,
+        func: &'a FnDecl,
+        args: Vec<Value>,
+        call_span: Span,
+    ) -> Result<Value, RuntimeError> {
+        if self.frames.len() >= MAX_CALL_DEPTH {
+            return Err(RuntimeError {
+                message: format!("maximum recursion depth ({}) exceeded", MAX_CALL_DEPTH),
+                span: call_span,
+            });
+        }
+        let mut frame = HashMap::new();
+        for (param, val) in func.params.iter().zip(args.into_iter()) {
+            if let Some(&def_id) = self.resolution.node_to_def.get(&param.id) {
+                frame.insert(def_id, val);
+            }
+        }
+        self.frames.push(frame);
+        let res = self.eval_block(&func.body);
+        self.frames.pop();
+        match res? {
+            Flow::Value(v) | Flow::Return(v) => Ok(v),
+            Flow::Break | Flow::Continue => Ok(Value::Unit),
+        }
+    }
+
+    fn eval_block(&mut self, block: &Block) -> Result<Flow, RuntimeError> {
+        for stmt in &block.stmts {
+            match self.eval_stmt(stmt)? {
+                Flow::Value(_) => {}
+                other @ (Flow::Return(_) | Flow::Break | Flow::Continue) => return Ok(other),
+            }
+        }
+        if let Some(tail) = &block.tail {
+            self.eval_expr(tail)
+        } else {
+            Ok(Flow::Value(Value::Unit))
+        }
+    }
+
+    fn eval_stmt(&mut self, stmt: &Stmt) -> Result<Flow, RuntimeError> {
+        match stmt {
+            Stmt::VarDecl { id, init, .. } => {
+                let val = match self.eval_expr(init)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                if let Some(&def_id) = self.resolution.node_to_def.get(id) {
+                    self.current_frame_mut().insert(def_id, val);
+                }
+                Ok(Flow::Value(Value::Unit))
+            }
+            Stmt::Return { value, .. } => {
+                let val = if let Some(expr) = value {
+                    match self.eval_expr(expr)? {
+                        Flow::Value(v) => v,
+                        other => return Ok(other),
+                    }
+                } else {
+                    Value::Unit
+                };
+                Ok(Flow::Return(val))
+            }
+            Stmt::Break { .. } => Ok(Flow::Break),
+            Stmt::Continue { .. } => Ok(Flow::Continue),
+            Stmt::While { cond, body, .. } => {
+                loop {
+                    let c = match self.eval_expr(cond)? {
+                        Flow::Value(Value::Bool(b)) => b,
+                        Flow::Value(_) => unreachable!("typechecked Bool"),
+                        other => return Ok(other),
+                    };
+                    if !c {
+                        break;
+                    }
+                    match self.eval_block(body)? {
+                        Flow::Value(_) | Flow::Continue => {}
+                        Flow::Break => break,
+                        ret @ Flow::Return(_) => return Ok(ret),
+                    }
+                }
+                Ok(Flow::Value(Value::Unit))
+            }
+            Stmt::Loop { body, .. } => {
+                loop {
+                    match self.eval_block(body)? {
+                        Flow::Value(_) | Flow::Continue => {}
+                        Flow::Break => break,
+                        ret @ Flow::Return(_) => return Ok(ret),
+                    }
+                }
+                Ok(Flow::Value(Value::Unit))
+            }
+            Stmt::For {
+                var_id,
+                iter,
+                body,
+                ..
+            } => {
+                let iter_val = match self.eval_expr(iter)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                let items: Vec<Value> = match iter_val {
+                    Value::Range {
+                        start,
+                        end,
+                        inclusive,
+                    } => {
+                        if inclusive {
+                            (start..=end).map(Value::Int).collect()
+                        } else {
+                            (start..end).map(Value::Int).collect()
+                        }
+                    }
+                    Value::Array(elems) => elems,
+                    _ => unreachable!("typechecked iterable"),
+                };
+                let def_id = self.resolution.node_to_def[var_id];
+                for item in items {
+                    self.current_frame_mut().insert(def_id, item);
+                    match self.eval_block(body)? {
+                        Flow::Value(_) | Flow::Continue => {}
+                        Flow::Break => break,
+                        ret @ Flow::Return(_) => return Ok(ret),
+                    }
+                }
+                Ok(Flow::Value(Value::Unit))
+            }
+            Stmt::Expr { expr, .. } => self.eval_expr(expr),
+        }
+    }
+
+    fn eval_expr(&mut self, expr: &Expr) -> Result<Flow, RuntimeError> {
+        match &expr.kind {
+            ExprKind::Literal(lit) => Ok(Flow::Value(literal_to_value(lit))),
+            ExprKind::Var(_) => {
+                let def_id = self.resolution.node_to_def[&expr.id];
+                let def_info = self.resolution.def(def_id);
+                if def_info.kind == DefKind::Function {
+                    return Ok(Flow::Value(Value::Function(def_id)));
+                }
+                if def_info.kind == DefKind::EnumVariant {
+                    if let Some(&(enum_def, _)) = self.resolution.prelude_variants.get(&def_info.name)
+                    {
+                        return Ok(Flow::Value(Value::Enum {
+                            def_id: enum_def,
+                            variant: def_info.name,
+                            fields: Vec::new(),
+                        }));
+                    }
+                }
+                let val = self
+                    .frames
+                    .last()
+                    .and_then(|f| f.get(&def_id))
+                    .cloned()
+                    .ok_or_else(|| RuntimeError {
+                        message: "uninitialized variable".into(),
+                        span: expr.span,
+                    })?;
+                Ok(Flow::Value(val))
+            }
+            ExprKind::Closure { params, body } => {
+                let p_defs: Vec<DefId> = params
+                    .iter()
+                    .filter_map(|p| self.resolution.node_to_def.get(&p.id).copied())
+                    .collect();
+                let env = self.frames.last().cloned().unwrap_or_default();
+                Ok(Flow::Value(Value::Closure {
+                    params: p_defs,
+                    body: body.clone(),
+                    env,
+                }))
+            }
+            ExprKind::Pipe { lhs, rhs } => {
+                let lhs_val = match self.eval_expr(lhs)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                if let ExprKind::Call { callee, args } = &rhs.kind {
+                    let mut eval_args = Vec::with_capacity(1 + args.len());
+                    eval_args.push(lhs_val);
+                    for a in args {
+                        match self.eval_expr(a)? {
+                            Flow::Value(v) => eval_args.push(v),
+                            other => return Ok(other),
+                        }
+                    }
+                    let callee_val = match self.eval_expr(callee)? {
+                        Flow::Value(v) => v,
+                        other => return Ok(other),
+                    };
+                    let ret = self.invoke_value(callee_val, eval_args, expr.span)?;
+                    Ok(Flow::Value(ret))
+                } else {
+                    let callee_val = match self.eval_expr(rhs)? {
+                        Flow::Value(v) => v,
+                        other => return Ok(other),
+                    };
+                    let ret = self.invoke_value(callee_val, vec![lhs_val], expr.span)?;
+                    Ok(Flow::Value(ret))
+                }
+            }
+            ExprKind::StringInterp(parts) => {
+                let mut out = String::new();
+                for part in parts {
+                    match part {
+                        InterpPart::Literal(s) => out.push_str(s),
+                        InterpPart::Expr(e) => match self.eval_expr(e)? {
+                            Flow::Value(v) => out.push_str(&v.to_string()),
+                            other => return Ok(other),
+                        },
+                    }
+                }
+                Ok(Flow::Value(Value::String(out)))
+            }
+            ExprKind::Try(inner) => {
+                let val = match self.eval_expr(inner)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                if let Value::Enum {
+                    variant,
+                    ref fields,
+                    ..
+                } = val
+                {
+                    let vname = self.interner.resolve(variant);
+                    if (vname == "Ok" || vname == "Some") && !fields.is_empty() {
+                        return Ok(Flow::Value(fields[0].clone()));
+                    }
+                    if vname == "Err" || vname == "None" {
+                        return Ok(Flow::Return(val));
+                    }
+                }
+                Err(RuntimeError {
+                    message: "invalid value for `?` operator".into(),
+                    span: expr.span,
+                })
+            }
+            ExprKind::Unary { op, expr: inner } => {
+                let val = match self.eval_expr(inner)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                match (op, val) {
+                    (UnaryOp::Neg, Value::Int(i)) => i
+                        .checked_neg()
+                        .map(|n| Flow::Value(Value::Int(n)))
+                        .ok_or_else(|| RuntimeError {
+                            message: "integer overflow on negation".into(),
+                            span: expr.span,
+                        }),
+                    (UnaryOp::Neg, Value::Float(f)) => Ok(Flow::Value(Value::Float(-f))),
+                    (UnaryOp::Not, Value::Bool(b)) => Ok(Flow::Value(Value::Bool(!b))),
+                    _ => unreachable!("typechecked unary op"),
+                }
+            }
+            ExprKind::Binary { op, lhs, rhs } => self.eval_binary(*op, lhs, rhs, expr.span),
+            ExprKind::Assign { op, target, value } => {
+                let rhs_val = match self.eval_expr(value)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                self.assign_place(target, *op, rhs_val, expr.span)
+            }
+            ExprKind::ArrayLit(elems) => {
+                let mut vals = Vec::with_capacity(elems.len());
+                for e in elems {
+                    match self.eval_expr(e)? {
+                        Flow::Value(v) => vals.push(v),
+                        other => return Ok(other),
+                    }
+                }
+                Ok(Flow::Value(Value::Array(vals)))
+            }
+            ExprKind::TupleLit(elems) => {
+                let mut vals = Vec::with_capacity(elems.len());
+                for e in elems {
+                    match self.eval_expr(e)? {
+                        Flow::Value(v) => vals.push(v),
+                        other => return Ok(other),
+                    }
+                }
+                Ok(Flow::Value(Value::Tuple(vals)))
+            }
+            ExprKind::Index { target, index } => {
+                let tval = match self.eval_expr(target)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                let ival = match self.eval_expr(index)? {
+                    Flow::Value(Value::Int(i)) => i,
+                    Flow::Value(_) => unreachable!("typechecked Int"),
+                    other => return Ok(other),
+                };
+                let Value::Array(items) = tval else {
+                    unreachable!("typechecked Array");
+                };
+                if ival < 0 || (ival as usize) >= items.len() {
+                    return Err(RuntimeError {
+                        message: format!(
+                            "index out of bounds: index is {} but length is {}",
+                            ival,
+                            items.len()
+                        ),
+                        span: expr.span,
+                    });
+                }
+                Ok(Flow::Value(items[ival as usize].clone()))
+            }
+            ExprKind::TupleIndex { target, index, .. } => {
+                let tval = match self.eval_expr(target)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                let Value::Tuple(items) = tval else {
+                    unreachable!("typechecked Tuple");
+                };
+                Ok(Flow::Value(items[*index].clone()))
+            }
+            ExprKind::StructLit { fields, .. } => {
+                let def_id = self.resolution.node_to_def[&expr.id];
+                let mut map = HashMap::new();
+                for f in fields {
+                    let v = match self.eval_expr(&f.value)? {
+                        Flow::Value(v) => v,
+                        other => return Ok(other),
+                    };
+                    map.insert(f.name, v);
+                }
+                Ok(Flow::Value(Value::Struct {
+                    def_id,
+                    fields: map,
+                }))
+            }
+            ExprKind::FieldAccess { object, field, .. } => {
+                // Enum unit variant construction: `Status.Pending`
+                if let ExprKind::Var(_) = object.kind {
+                    if let Some(&def_id) = self.resolution.node_to_def.get(&object.id) {
+                        if self.resolution.def(def_id).kind == DefKind::Enum {
+                            return Ok(Flow::Value(Value::Enum {
+                                def_id,
+                                variant: *field,
+                                fields: Vec::new(),
+                            }));
+                        }
+                    }
+                }
+                let obj_val = match self.eval_expr(object)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                match obj_val {
+                    Value::Struct { fields, .. } => {
+                        Ok(Flow::Value(fields[field].clone()))
+                    }
+                    _ => unreachable!("typechecked field access"),
+                }
+            }
+            ExprKind::Call { callee, args } => {
+                // Check for Enum variant constructor call `Status.Failed("msg")` or method call `obj.method(args)`
+                if let ExprKind::FieldAccess { object, field, .. } = &callee.kind {
+                    if let ExprKind::Var(_) = object.kind {
+                        if let Some(&def_id) = self.resolution.node_to_def.get(&object.id) {
+                            if self.resolution.def(def_id).kind == DefKind::Module {
+                                let (fn_def, _) = self.resolution.module_exports[&(def_id, *field)];
+                                let mut eval_args = Vec::with_capacity(args.len());
+                                for arg in args {
+                                    match self.eval_expr(arg)? {
+                                        Flow::Value(v) => eval_args.push(v),
+                                        other => return Ok(other),
+                                    }
+                                }
+                                let func = self.functions[&fn_def];
+                                let ret = self.call_function(func, eval_args, expr.span)?;
+                                return Ok(Flow::Value(ret));
+                            }
+                            if self.resolution.def(def_id).kind == DefKind::Enum {
+                                let mut eval_args = Vec::with_capacity(args.len());
+                                for arg in args {
+                                    match self.eval_expr(arg)? {
+                                        Flow::Value(v) => eval_args.push(v),
+                                        other => return Ok(other),
+                                    }
+                                }
+                                return Ok(Flow::Value(Value::Enum {
+                                    def_id,
+                                    variant: *field,
+                                    fields: eval_args,
+                                }));
+                            }
+                        }
+                    }
+
+                    // Built-in Array / String methods
+                    let method_name = self.interner.resolve(*field);
+                    if matches!(method_name, "len" | "push") {
+                        let mut eval_args = Vec::with_capacity(args.len());
+                        for arg in args {
+                            match self.eval_expr(arg)? {
+                                Flow::Value(v) => eval_args.push(v),
+                                other => return Ok(other),
+                            }
+                        }
+                        if method_name == "len" {
+                            let obj_val = match self.eval_expr(object)? {
+                                Flow::Value(v) => v,
+                                other => return Ok(other),
+                            };
+                            let n = match obj_val {
+                                Value::Array(items) => items.len() as i64,
+                                Value::String(s) => s.chars().count() as i64,
+                                _ => unreachable!("typechecked len"),
+                            };
+                            return Ok(Flow::Value(Value::Int(n)));
+                        } else if method_name == "push" {
+                            if let ExprKind::Var(_) = object.kind {
+                                let def_id = self.resolution.node_to_def[&object.id];
+                                if let Some(Value::Array(items)) =
+                                    self.current_frame_mut().get_mut(&def_id)
+                                {
+                                    items.push(eval_args.into_iter().next().unwrap());
+                                }
+                            }
+                            return Ok(Flow::Value(Value::Unit));
+                        }
+                    }
+
+                    // Method call: evaluate receiver + args
+                    let obj_val = match self.eval_expr(object)? {
+                        Flow::Value(v) => v,
+                        other => return Ok(other),
+                    };
+                    let type_def = match &obj_val {
+                        Value::Struct { def_id, .. } | Value::Enum { def_id, .. } => *def_id,
+                        _ => unreachable!("typechecked method receiver"),
+                    };
+                    let mut eval_args = Vec::with_capacity(args.len() + 1);
+                    eval_args.push(obj_val);
+                    for arg in args {
+                        match self.eval_expr(arg)? {
+                            Flow::Value(v) => eval_args.push(v),
+                            other => return Ok(other),
+                        }
+                    }
+                    let method_def = self.resolution.methods[&(type_def, *field)];
+                    let func = self.functions[&method_def];
+                    let ret = self.call_function(func, eval_args, expr.span)?;
+                    return Ok(Flow::Value(ret));
+                }
+
+                let mut eval_args = Vec::with_capacity(args.len());
+                for arg in args {
+                    match self.eval_expr(arg)? {
+                        Flow::Value(v) => eval_args.push(v),
+                        other => return Ok(other),
+                    }
+                }
+                if let ExprKind::Var(_) = callee.kind {
+                    let def_id = self.resolution.node_to_def[&callee.id];
+                    match self.resolution.def(def_id).kind {
+                        DefKind::BuiltinPrint => {
+                            if let Some(val) = eval_args.first() {
+                                writeln!(self.output, "{}", val).map_err(|e| RuntimeError {
+                                    message: format!("I/O error in print: {}", e),
+                                    span: expr.span,
+                                })?;
+                            }
+                            return Ok(Flow::Value(Value::Unit));
+                        }
+                        DefKind::BuiltinAssert => {
+                            if let Some(Value::Bool(false)) = eval_args.first() {
+                                return Err(RuntimeError {
+                                    message: "assertion failed".into(),
+                                    span: expr.span,
+                                });
+                            }
+                            return Ok(Flow::Value(Value::Unit));
+                        }
+                        DefKind::BuiltinPanic => {
+                            let msg = match eval_args.first() {
+                                Some(Value::String(s)) => s.clone(),
+                                _ => "explicit panic".into(),
+                            };
+                            return Err(RuntimeError {
+                                message: format!("panic: {}", msg),
+                                span: expr.span,
+                            });
+                        }
+                        DefKind::EnumVariant => {
+                            let vname = self.resolution.def(def_id).name;
+                            if let Some(&(enum_def, _)) =
+                                self.resolution.prelude_variants.get(&vname)
+                            {
+                                return Ok(Flow::Value(Value::Enum {
+                                    def_id: enum_def,
+                                    variant: vname,
+                                    fields: eval_args,
+                                }));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let callee_val = match self.eval_expr(callee)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                let ret = self.invoke_value(callee_val, eval_args, expr.span)?;
+                Ok(Flow::Value(ret))
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let scr_val = match self.eval_expr(scrutinee)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                for arm in arms {
+                    let mut bindings = Vec::new();
+                    if self.match_pattern(&arm.pattern, &scr_val, &mut bindings) {
+                        for (def_id, val) in bindings {
+                            self.current_frame_mut().insert(def_id, val);
+                        }
+                        return self.eval_expr(&arm.body);
+                    }
+                }
+                Err(RuntimeError {
+                    message: "non-exhaustive match at runtime".into(),
+                    span: expr.span,
+                })
+            }
+            ExprKind::If {
+                cond,
+                then_block,
+                else_branch,
+            } => {
+                let c = match self.eval_expr(cond)? {
+                    Flow::Value(Value::Bool(b)) => b,
+                    Flow::Value(_) => unreachable!("typechecked Bool"),
+                    other => return Ok(other),
+                };
+                if c {
+                    self.eval_block(then_block)
+                } else if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.eval_block(b),
+                        ElseBranch::If(e) => self.eval_expr(e),
+                    }
+                } else {
+                    Ok(Flow::Value(Value::Unit))
+                }
+            }
+            ExprKind::Block(b) => self.eval_block(b),
+        }
+    }
+
+    fn invoke_value(
+        &mut self,
+        callee: Value,
+        args: Vec<Value>,
+        call_span: Span,
+    ) -> Result<Value, RuntimeError> {
+        match callee {
+            Value::Function(def_id) => {
+                let func = self.functions[&def_id];
+                self.call_function(func, args, call_span)
+            }
+            Value::Closure {
+                params,
+                body,
+                mut env,
+            } => {
+                if self.frames.len() >= MAX_CALL_DEPTH {
+                    return Err(RuntimeError {
+                        message: format!("maximum recursion depth ({}) exceeded", MAX_CALL_DEPTH),
+                        span: call_span,
+                    });
+                }
+                for (pdef, val) in params.into_iter().zip(args.into_iter()) {
+                    env.insert(pdef, val);
+                }
+                self.frames.push(env);
+                let res = self.eval_expr(&body);
+                self.frames.pop();
+                match res? {
+                    Flow::Value(v) | Flow::Return(v) => Ok(v),
+                    Flow::Break | Flow::Continue => Ok(Value::Unit),
+                }
+            }
+            _ => unreachable!("typechecked callable"),
+        }
+    }
+
+    fn assign_place(
+        &mut self,
+        target: &Expr,
+        op: AssignOp,
+        rhs_val: Value,
+        span: Span,
+    ) -> Result<Flow, RuntimeError> {
+        if let ExprKind::Index { target: arr_expr, index } = target.kind.clone() {
+            let idx = match self.eval_expr(&index)? {
+                Flow::Value(Value::Int(i)) => i,
+                Flow::Value(_) => unreachable!("typechecked Int"),
+                other => return Ok(other),
+            };
+            let _ = idx;
+            // Handle simple `arr[i] = val`
+            let ExprKind::Var(_) = arr_expr.kind else {
+                return Err(RuntimeError {
+                    message: "complex nested index assignment not supported".into(),
+                    span,
+                });
+            };
+            let arr_def = self.resolution.node_to_def[&arr_expr.id];
+            let mut arr_val = self.current_frame_mut()[&arr_def].clone();
+            if let Value::Array(ref mut items) = arr_val {
+                if idx < 0 || (idx as usize) >= items.len() {
+                    return Err(RuntimeError {
+                        message: format!(
+                            "index out of bounds: index is {} but length is {}",
+                            idx,
+                            items.len()
+                        ),
+                        span,
+                    });
+                }
+                let new_val = if op == AssignOp::Assign {
+                    rhs_val
+                } else {
+                    let cur = items[idx as usize].clone();
+                    self.apply_binary(assign_to_binary(op), cur, rhs_val, span)?
+                };
+                items[idx as usize] = new_val;
+            }
+            self.current_frame_mut().insert(arr_def, arr_val);
+            return Ok(Flow::Value(Value::Unit));
+        }
+        let mut path = Vec::new();
+        let mut cur = target;
+        while let ExprKind::FieldAccess { object, field, .. } = &cur.kind {
+            path.push(*field);
+            cur = object;
+        }
+        path.reverse();
+        let root_def = self.resolution.node_to_def[&cur.id];
+
+        if path.is_empty() {
+            let new_val = if op == AssignOp::Assign {
+                rhs_val
+            } else {
+                let cur_val = self.current_frame_mut()[&root_def].clone();
+                let bin_op = assign_to_binary(op);
+                self.apply_binary(bin_op, cur_val, rhs_val, span)?
+            };
+            self.current_frame_mut().insert(root_def, new_val);
+            return Ok(Flow::Value(Value::Unit));
+        }
+
+        let mut root_val = self.current_frame_mut()[&root_def].clone();
+        self.mutate_field_path(&mut root_val, &path, op, rhs_val, span)?;
+        self.current_frame_mut().insert(root_def, root_val);
+        Ok(Flow::Value(Value::Unit))
+    }
+
+    fn mutate_field_path(
+        &self,
+        val: &mut Value,
+        path: &[Symbol],
+        op: AssignOp,
+        rhs_val: Value,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
+        let Value::Struct { fields, .. } = val else {
+            unreachable!("typechecked struct field mutation");
+        };
+        if path.len() == 1 {
+            let field = path[0];
+            let new_val = if op == AssignOp::Assign {
+                rhs_val
+            } else {
+                let cur = fields[&field].clone();
+                self.apply_binary(assign_to_binary(op), cur, rhs_val, span)?
+            };
+            fields.insert(field, new_val);
+            Ok(())
+        } else {
+            let next = fields.get_mut(&path[0]).expect("field exists");
+            self.mutate_field_path(next, &path[1..], op, rhs_val, span)
+        }
+    }
+
+    fn match_pattern(
+        &self,
+        pattern: &Pattern,
+        val: &Value,
+        bindings: &mut Vec<(DefId, Value)>,
+    ) -> bool {
+        match pattern {
+            Pattern::Wildcard(_) => true,
+            Pattern::Literal(lit, _) => &literal_to_value(lit) == val,
+            Pattern::Binding { id, name, .. } => {
+                if let Some(&def_id) = self.resolution.node_to_def.get(id) {
+                    if self.resolution.def(def_id).kind == DefKind::EnumVariant {
+                        return matches!(val, Value::Enum { variant, .. } if variant == name);
+                    }
+                    bindings.push((def_id, val.clone()));
+                }
+                true
+            }
+            Pattern::Constructor {
+                name,
+                bindings: sub_pats,
+                ..
+            }
+            | Pattern::EnumVariant {
+                variant: name,
+                bindings: sub_pats,
+                ..
+            } => {
+                if let Value::Enum {
+                    variant: val_var,
+                    fields,
+                    ..
+                } = val
+                {
+                    if val_var != name || fields.len() != sub_pats.len() {
+                        return false;
+                    }
+                    for (sp, fv) in sub_pats.iter().zip(fields.iter()) {
+                        if !self.match_pattern(sp, fv, bindings) {
+                            return false;
+                        }
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    fn eval_binary(
+        &mut self,
+        op: BinaryOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        span: Span,
+    ) -> Result<Flow, RuntimeError> {
+        let lval = match self.eval_expr(lhs)? {
+            Flow::Value(v) => v,
+            other => return Ok(other),
+        };
+        if op == BinaryOp::And {
+            if let Value::Bool(false) = lval {
+                return Ok(Flow::Value(Value::Bool(false)));
+            }
+            return self.eval_expr(rhs);
+        }
+        if op == BinaryOp::Or {
+            if let Value::Bool(true) = lval {
+                return Ok(Flow::Value(Value::Bool(true)));
+            }
+            return self.eval_expr(rhs);
+        }
+        let rval = match self.eval_expr(rhs)? {
+            Flow::Value(v) => v,
+            other => return Ok(other),
+        };
+        let res = self.apply_binary(op, lval, rval, span)?;
+        Ok(Flow::Value(res))
+    }
+
+    fn apply_binary(
+        &self,
+        op: BinaryOp,
+        lhs: Value,
+        rhs: Value,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        match (lhs, rhs) {
+            (Value::Int(a), Value::Int(b)) => match op {
+                BinaryOp::Add => a.checked_add(b).map(Value::Int).ok_or_else(|| RuntimeError {
+                    message: "integer overflow in addition".into(),
+                    span,
+                }),
+                BinaryOp::Sub => a.checked_sub(b).map(Value::Int).ok_or_else(|| RuntimeError {
+                    message: "integer overflow in subtraction".into(),
+                    span,
+                }),
+                BinaryOp::Mul => a.checked_mul(b).map(Value::Int).ok_or_else(|| RuntimeError {
+                    message: "integer overflow in multiplication".into(),
+                    span,
+                }),
+                BinaryOp::Div => {
+                    if b == 0 {
+                        return Err(RuntimeError {
+                            message: "division by zero".into(),
+                            span,
+                        });
+                    }
+                    a.checked_div(b).map(Value::Int).ok_or_else(|| RuntimeError {
+                        message: "integer overflow in division".into(),
+                        span,
+                    })
+                }
+                BinaryOp::Rem => {
+                    if b == 0 {
+                        return Err(RuntimeError {
+                            message: "remainder by zero".into(),
+                            span,
+                        });
+                    }
+                    a.checked_rem(b).map(Value::Int).ok_or_else(|| RuntimeError {
+                        message: "integer overflow in remainder".into(),
+                        span,
+                    })
+                }
+                BinaryOp::Eq => Ok(Value::Bool(a == b)),
+                BinaryOp::Ne => Ok(Value::Bool(a != b)),
+                BinaryOp::Lt => Ok(Value::Bool(a < b)),
+                BinaryOp::Le => Ok(Value::Bool(a <= b)),
+                BinaryOp::Gt => Ok(Value::Bool(a > b)),
+                BinaryOp::Ge => Ok(Value::Bool(a >= b)),
+                BinaryOp::Range => Ok(Value::Range {
+                    start: a,
+                    end: b,
+                    inclusive: false,
+                }),
+                BinaryOp::RangeInclusive => Ok(Value::Range {
+                    start: a,
+                    end: b,
+                    inclusive: true,
+                }),
+                BinaryOp::And | BinaryOp::Or => unreachable!(),
+            },
+            (Value::Float(a), Value::Float(b)) => match op {
+                BinaryOp::Add => Ok(Value::Float(a + b)),
+                BinaryOp::Sub => Ok(Value::Float(a - b)),
+                BinaryOp::Mul => Ok(Value::Float(a * b)),
+                BinaryOp::Div => Ok(Value::Float(a / b)),
+                BinaryOp::Eq => Ok(Value::Bool(a == b)),
+                BinaryOp::Ne => Ok(Value::Bool(a != b)),
+                BinaryOp::Lt => Ok(Value::Bool(a < b)),
+                BinaryOp::Le => Ok(Value::Bool(a <= b)),
+                BinaryOp::Gt => Ok(Value::Bool(a > b)),
+                BinaryOp::Ge => Ok(Value::Bool(a >= b)),
+                _ => unreachable!(),
+            },
+            (Value::Bool(a), Value::Bool(b)) => match op {
+                BinaryOp::Eq => Ok(Value::Bool(a == b)),
+                BinaryOp::Ne => Ok(Value::Bool(a != b)),
+                _ => unreachable!(),
+            },
+            (Value::Char(a), Value::Char(b)) => match op {
+                BinaryOp::Eq => Ok(Value::Bool(a == b)),
+                BinaryOp::Ne => Ok(Value::Bool(a != b)),
+                _ => unreachable!(),
+            },
+            (Value::String(a), Value::String(b)) => match op {
+                BinaryOp::Eq => Ok(Value::Bool(a == b)),
+                BinaryOp::Ne => Ok(Value::Bool(a != b)),
+                _ => unreachable!(),
+            },
+            (Value::Unit, Value::Unit) => match op {
+                BinaryOp::Eq => Ok(Value::Bool(true)),
+                BinaryOp::Ne => Ok(Value::Bool(false)),
+                _ => unreachable!(),
+            },
+            (a, b) => match op {
+                BinaryOp::Eq => Ok(Value::Bool(a == b)),
+                BinaryOp::Ne => Ok(Value::Bool(a != b)),
+                _ => unreachable!("typechecked binary op"),
+            },
+        }
+    }
+}
+
+fn assign_to_binary(op: AssignOp) -> BinaryOp {
+    match op {
+        AssignOp::AddAssign => BinaryOp::Add,
+        AssignOp::SubAssign => BinaryOp::Sub,
+        AssignOp::MulAssign => BinaryOp::Mul,
+        AssignOp::DivAssign => BinaryOp::Div,
+        AssignOp::RemAssign => BinaryOp::Rem,
+        AssignOp::Assign => unreachable!(),
+    }
+}
+
+fn literal_to_value(lit: &Literal) -> Value {
+    match lit {
+        Literal::Int(v) => Value::Int(*v),
+        Literal::Float(v) => Value::Float(*v),
+        Literal::Bool(v) => Value::Bool(*v),
+        Literal::Char(c) => Value::Char(*c),
+        Literal::String(s) => Value::String(s.clone()),
+        Literal::Unit => Value::Unit,
+    }
+}

@@ -1,0 +1,269 @@
+use swan::driver::{check_source, run_source};
+
+fn run_to_string(src: &str) -> Result<String, String> {
+    let mut buf = Vec::new();
+    run_source("test.swan", src, &mut buf)?;
+    Ok(String::from_utf8(buf).expect("valid utf-8 output"))
+}
+
+#[test]
+fn runs_target_factorial_program() {
+    let src = include_str!("../examples/factorial.swan");
+    let out = run_to_string(src).expect("factorial should succeed");
+    assert_eq!(out.trim(), "120");
+}
+
+#[test]
+fn runs_hello_with_interpolation_and_while() {
+    let src = include_str!("../examples/hello.swan");
+    let out = run_to_string(src).expect("hello should succeed");
+    assert_eq!(out, "Hello, Swan!\nStep 1\nStep 2\nStep 3\n");
+}
+
+#[test]
+fn tests_loops_break_continue_and_short_circuit() {
+    let src = r#"
+side_effect() -> Bool {
+    print("called")
+    true
+}
+
+main() {
+    if false && side_effect() {
+        print("unreachable")
+    }
+    if true || side_effect() {
+        print("short")
+    }
+
+    mut i := 0
+    mut sum := 0
+    while i < 10 {
+        i += 1
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 7 {
+            break
+        }
+        sum += i
+    }
+    print(sum)
+}
+"#;
+    let out = run_to_string(src).expect("program should succeed");
+    assert_eq!(out, "short\n16\n");
+}
+
+#[test]
+fn tests_if_else_as_expression() {
+    let src = r#"
+classify(n: Int) -> String {
+    if n < 0 {
+        "negative"
+    } else if n == 0 {
+        "zero"
+    } else {
+        "positive"
+    }
+}
+
+main() {
+    print(classify(-5))
+    print(classify(0))
+    print(classify(42))
+}
+"#;
+    let out = run_to_string(src).expect("if/else expr should succeed");
+    assert_eq!(out, "negative\nzero\npositive\n");
+}
+
+#[test]
+fn rejects_division_by_zero_at_runtime() {
+    let src = "main() {\n x := 10 / 0\n print(x)\n}";
+    let err = run_to_string(src).expect_err("should fail on divide by zero");
+    assert!(err.contains("division by zero"));
+}
+
+#[test]
+fn rejects_missing_return_path() {
+    let src = r#"
+bad(flag: Bool) -> Int {
+    if flag {
+        return 1
+    }
+}
+main() { print(bad(true)) }
+"#;
+    let err = check_source("bad.swan", src).expect_err("should fail typecheck");
+    assert!(err.contains("mismatched return type"));
+}
+
+#[test]
+fn runs_collections_ranges_for_and_loop() {
+    let src = r#"
+main() {
+    mut nums := [10, 20, 30]
+    nums.push(40)
+    nums[1] = 25
+    print(nums.len())
+
+    mut sum := 0
+    for n in nums {
+        sum += n
+    }
+    print(sum)
+
+    mut rsum := 0
+    for i in 1..=5 {
+        rsum += i
+    }
+    print(rsum)
+
+    pair := (42, "Swan")
+    print(pair.0)
+    print(pair.1)
+
+    mut k := 0
+    loop {
+        k += 1
+        if k == 3 {
+            break
+        }
+    }
+    print(k)
+}
+"#;
+    let out = run_to_string(src).expect("collections/loops should succeed");
+    assert_eq!(out, "4\n105\n15\n42\nSwan\n3\n");
+}
+
+#[test]
+fn runs_struct_impl_enum_and_match() {
+    let src = r#"
+struct User {
+    name: String
+    age: Int
+}
+
+impl User {
+    greet(self) -> String {
+        "Hello, \(self.name) (\(self.age))"
+    }
+}
+
+enum Status {
+    Pending
+    Running
+    Completed
+    Failed(message: String)
+}
+
+describe(s: Status) -> String {
+    match s {
+        Status.Pending => "pending",
+        Status.Running => "running",
+        Status.Completed => "completed",
+        Status.Failed(msg) => "failed: \(msg)",
+    }
+}
+
+main() {
+    mut u := User { name: "Ada", age: 30 }
+    u.age += 1
+    print(u.greet())
+    print(describe(Status.Pending))
+    print(describe(Status.Failed("timeout")))
+}
+"#;
+    let out = run_to_string(src).expect("phase 4 program should succeed");
+    assert_eq!(out, "Hello, Ada (31)\npending\nfailed: timeout\n");
+}
+
+#[test]
+fn runs_closures_and_pipelines() {
+    let src = r#"
+apply(x: Int, f: (Int) -> Int) -> Int {
+    f(x)
+}
+
+add_n(x: Int, n: Int) -> Int {
+    x + n
+}
+
+main() {
+    offset := 10
+    res := 5
+        |> apply(x => x * 2)
+        |> add_n(offset)
+    assert(res == 20)
+    print(res)
+}
+"#;
+    let out = run_to_string(src).expect("closures and pipelines should succeed");
+    assert_eq!(out, "20\n");
+}
+
+#[test]
+fn panic_aborts_with_runtime_error() {
+    let src = "main() {\n panic(\"boom\")\n}";
+    let err = run_to_string(src).expect_err("panic should fail");
+    assert!(err.contains("panic: boom"));
+}
+
+#[test]
+fn runs_generics_option_result_and_try_operator() {
+    let src = r#"
+identity<T>(x: T) -> T {
+    x
+}
+
+safe_div(a: Int, b: Int) -> Result<Int, String> {
+    if b == 0 {
+        return Err("division by zero")
+    }
+    return Ok(a / b)
+}
+
+compute(a: Int, b: Int) -> Result<Int, String> {
+    q := safe_div(a, b)?
+    return Ok(q + 1)
+}
+
+find_positive(n: Int) -> Option<Int> {
+    if n > 0 {
+        return Some(n)
+    }
+    return None
+}
+
+main() {
+    print(identity(42))
+    print(identity("Swan"))
+
+    r1 := match compute(10, 2) {
+        Ok(v) => v,
+        Err(_e) => -1,
+    }
+    r2 := match compute(10, 0) {
+        Ok(v) => v,
+        Err(_e) => -1,
+    }
+    print(r1)
+    print(r2)
+
+    o1 := match find_positive(7) {
+        Some(v) => v,
+        None => 0,
+    }
+    o2 := match find_positive(-3) {
+        Some(v) => v,
+        None => 0,
+    }
+    print(o1)
+    print(o2)
+}
+"#;
+    let out = run_to_string(src).expect("generics/option/result should succeed");
+    assert_eq!(out, "42\nSwan\n6\n-1\n7\n0\n");
+}

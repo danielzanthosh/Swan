@@ -1,0 +1,49 @@
+{
+  "name": "swan-language",
+  "displayName": "Swan Programming Language",
+  "description": "Syntax highlighting, language configuration, and LSP support for the Swan programming language",
+  "version": "0.1.0",
+  "publisher": "swan-lang",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:swan"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "swan",
+        "aliases": [
+          "Swan",
+          "swan"
+        ],
+        "extensions": [
+          ".swan"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "swan",
+        "scopeName": "source.swan",
+        "path": "./syntaxes/swan.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Swan",
+      "properties": {
+        "swan.executablePath": {
+          "type": "string",
+          "default": "swan",
+          "description": "Path to the `swan` executable (invoked as `swan lsp`)."
+        }
+      }
+    }
+  }
+}

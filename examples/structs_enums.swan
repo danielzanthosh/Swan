@@ -1,0 +1,34 @@
+struct User {
+    name: String
+    age: Int
+}
+
+impl User {
+    greet(self) -> String {
+        "Hello, \(self.name) (age \(self.age))"
+    }
+}
+
+enum Status {
+    Pending
+    Running
+    Completed
+    Failed(message: String)
+}
+
+describe(s: Status) -> String {
+    match s {
+        Status.Pending => "waiting",
+        Status.Running => "running",
+        Status.Completed => "done",
+        Status.Failed(msg) => "failed: \(msg)",
+    }
+}
+
+main() {
+    mut ada := User { name: "Ada", age: 30 }
+    ada.age += 1
+    print(ada.greet())
+    print(describe(Status.Completed))
+    print(describe(Status.Failed("timeout")))
+}

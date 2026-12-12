@@ -1,9 +1,12 @@
 pub mod ast;
 pub mod diagnostics;
 pub mod driver;
+pub mod fmt;
 pub mod interp;
 pub mod lexer;
 pub mod lsp;
+pub mod mir;
+pub mod ownership;
 pub mod parser;
 pub mod resolve;
 pub mod source;

@@ -7,6 +7,8 @@ use crate::ast::{Item, Program};
 use crate::diagnostics::{Diagnostic, DiagnosticBag};
 use crate::interp::interpret_main;
 use crate::lexer::lex;
+use crate::mir::lower_program;
+use crate::ownership::check_ownership;
 use crate::parser::parse_with_id_start;
 use crate::resolve::resolve_program;
 use crate::source::{SourceMap, Span, StringInterner};
@@ -121,7 +123,11 @@ fn check_with_base(file_name: &str, source: &str, base_dir: Option<&Path>) -> Re
         );
     }
     let resolution = resolve_program(&program, &mut interner, &mut diags);
-    let _tc = typecheck_program(&program, &resolution, &interner, &mut diags);
+    let tc = typecheck_program(&program, &resolution, &interner, &mut diags);
+    if !diags.has_errors() {
+        let mir = lower_program(&program, &resolution);
+        check_ownership(&mir, &resolution, &tc, &interner, &mut diags);
+    }
 
     if diags.has_errors() {
         Err(diags.render_all(&sources))
@@ -160,6 +166,10 @@ fn run_with_base(
     }
     let resolution = resolve_program(&program, &mut interner, &mut diags);
     let tc = typecheck_program(&program, &resolution, &interner, &mut diags);
+    if !diags.has_errors() {
+        let mir = lower_program(&program, &resolution);
+        check_ownership(&mir, &resolution, &tc, &interner, &mut diags);
+    }
 
     let main_sym = interner.intern("main");
     if let Some(&main_def) = resolution.functions_by_name.get(&main_sym) {

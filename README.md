@@ -2,8 +2,35 @@
 
 > **Write at the level you think. Control at the level you need.**
 
-**Status:** Pre-Alpha (`Phase 0: Language Specification & Architecture`)  
-**Target First Release:** Swan `0.0.1` (Rust-based compiler frontend + tree-walking interpreter)
+**Version:** `0.1.0` (Pre-Alpha)  
+**Implementation:** Rust compiler frontend, MIR ownership/use-after-move checker, tree-walking interpreter, formatter, and zero-dependency Language Server (`swan lsp`).
+
+---
+
+## Implemented Features (`0.1.0`)
+
+- **Types & Bindings**: `Int` (`i64`), `Float` (`f64`), `Bool`, `Char`, `String` (with `\(...)` interpolation), `Unit`, `:=` immutable bindings, `mut` mutable bindings, local type inference.
+- **Control Flow**: `if`/`else` expressions, `while`, `loop`, `for ... in` (over ranges `..` / `..=` and arrays), `return`, `break`, `continue`.
+- **Data Modeling & Pattern Matching**: `struct`, `impl` methods (`self`), `enum` with associated values, `match` expressions with compile-time exhaustiveness checking.
+- **Collections & Functional**: Arrays (`[T]`, indexing, `.len()`, `.push()`), tuples (`(T1, T2)`, `.0`), closures (`x => x + 1`), and data-first pipelines (`|>`).
+- **Generics & Error Handling**: Generic functions/structs/enums, prelude `Option<T>` (`Some`, `None`) and `Result<T, E>` (`Ok`, `Err`), and `?` error propagation.
+- **Modules & Ownership**: Multi-file `import` with `pub` visibility enforcement, MIR lowering, and compile-time use-after-move (`E0382`) checking with adaptive borrowing for read-only built-ins.
+- **Tooling**: `swan run`, `swan check`, `swan fmt`, `swan lsp`, plus [VS Code](editors/vscode/README.md) and [Zed](editors/zed/README.md) extensions.
+
+---
+
+## Quick Start
+
+```bash
+# Run tests
+cargo +stable-x86_64-pc-windows-gnu test
+
+# Build release binary
+cargo +stable-x86_64-pc-windows-gnu build --release
+
+# Run an example
+cargo +stable-x86_64-pc-windows-gnu run -- run examples/factorial.swan
+```
 
 ---
 
@@ -22,12 +49,10 @@
 - [Ownership & Memory Model](docs/specification/ownership.md)
 - [Concurrency (Speculative)](docs/specification/concurrency.md)
 
-### Design & Roadmap
+### Design & Architecture
 - [Technical Decision Log (ADRs)](docs/design/design-decisions.md)
-- [Roadmap & Swan 0.0.1 Implementation Plan](docs/design/roadmap.md)
-
-### Compiler Architecture
+- [Roadmap](docs/design/roadmap.md)
 - [Compiler Pipeline](docs/architecture/compiler.md)
 - [Intermediate Representations (HIR & MIR)](docs/architecture/intermediate-representations.md)
-- [Interpreter Architecture (0.0.1)](docs/architecture/interpreter.md)
+- [Interpreter Architecture](docs/architecture/interpreter.md)
 - [Native Code Generation (LLVM)](docs/architecture/code-generation.md)

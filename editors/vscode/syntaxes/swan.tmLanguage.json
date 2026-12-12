@@ -119,7 +119,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.swan",
-          "match": "\\bprint\\b(?=\\s*\\()"
+          "match": "\\b(print|assert|panic)\\b(?=\\s*\\()"
         },
         {
           "name": "entity.name.function.swan",

@@ -4,6 +4,8 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use crate::ast::*;
 use crate::diagnostics::{DiagnosticBag, Severity};
 use crate::lexer::lex;
+use crate::mir::lower_program;
+use crate::ownership::check_ownership;
 use crate::parser::parse;
 use crate::resolve::{DefKind, ResolutionMap, resolve_program};
 use crate::source::{FileId, SourceFile, SourceMap, Span, StringInterner};
@@ -301,6 +303,10 @@ fn analyze_doc(uri: &str, text: &str) -> AnalyzedDoc {
     let program = parse(&tokens, &mut interner, &mut diags);
     let resolution = resolve_program(&program, &mut interner, &mut diags);
     let tc = typecheck_program(&program, &resolution, &interner, &mut diags);
+    if !diags.has_errors() {
+        let mir = lower_program(&program, &resolution);
+        check_ownership(&mir, &resolution, &tc, &interner, &mut diags);
+    }
     AnalyzedDoc {
         sources,
         fid,

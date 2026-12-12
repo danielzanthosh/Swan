@@ -153,6 +153,7 @@ fn main() {
 
             let mut passed = 0usize;
             let mut failed = 0usize;
+            let mut discovery_errors = 0usize;
             for file in files {
                 match run_test_file(&file) {
                     Ok(results) => {
@@ -170,13 +171,19 @@ fn main() {
                         }
                     }
                     Err(err) => {
-                        eprintln!("  ERROR {}\n{}", file.display(), err);
-                        failed += 1;
+                        eprintln!("  DISCOVERY ERROR {}\n{}", file.display(), err);
+                        discovery_errors += 1;
                     }
                 }
             }
-            println!("\nSwan test summary: {} passed, {} failed", passed, failed);
-            if failed > 0 {
+            println!(
+                "\nSwan test summary: {} passed, {} failed, {} discovery error(s)",
+                passed, failed, discovery_errors
+            );
+            if discovery_errors > 0 || failed > 0 || passed == 0 {
+                if passed == 0 && failed == 0 && discovery_errors == 0 {
+                    eprintln!("error: no tests discovered");
+                }
                 process::exit(1);
             }
         }

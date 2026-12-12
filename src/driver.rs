@@ -204,8 +204,11 @@ fn run_with_base(
     Ok(())
 }
 
+pub type TestRunResults = Vec<(String, Result<(), String>)>;
+
 /// Runs every `test_*()` function in `path`, returning `(test_name, Result<(), err_msg>)`.
-pub fn run_test_file(path: &Path) -> Result<Vec<(String, Result<(), String>)>, String> {
+/// Returns `Err` if the file cannot be read, fails static checks, or contains invalid `test_*` signatures.
+pub fn run_test_file(path: &Path) -> Result<TestRunResults, String> {
     let source = fs::read_to_string(path)
         .map_err(|e| format!("error: failed to read `{}`: {}\n", path.display(), e))?;
     let file_name = path.display().to_string();
@@ -240,6 +243,30 @@ pub fn run_test_file(path: &Path) -> Result<Vec<(String, Result<(), String>)>, S
         check_ownership(&mir, &resolution, &tc, &interner, &mut diags);
     }
 
+    for func in program.functions() {
+        let name = interner.resolve(func.name);
+        if name.starts_with("test_") {
+            if !func.params.is_empty() {
+                diags.push(Diagnostic::error(
+                    "E0500",
+                    format!("test function `{}` must take 0 parameters", name),
+                    func.name_span,
+                ));
+            }
+            if let Some(&fn_def) = resolution.node_to_def.get(&func.id)
+                && let Some(&fn_ty_id) = tc.def_types.get(&fn_def)
+                && let Type::Function { ret, .. } = tc.types.get(fn_ty_id)
+                && *ret != tc.types.unit
+            {
+                diags.push(Diagnostic::error(
+                    "E0500",
+                    format!("test function `{}` must return `Unit`", name),
+                    func.name_span,
+                ));
+            }
+        }
+    }
+
     if diags.has_errors() {
         return Err(diags.render_all(&sources));
     }
@@ -247,7 +274,7 @@ pub fn run_test_file(path: &Path) -> Result<Vec<(String, Result<(), String>)>, S
     let mut results = Vec::new();
     for func in program.functions() {
         let name = interner.resolve(func.name).to_owned();
-        if name.starts_with("test_") && func.params.is_empty() {
+        if name.starts_with("test_") {
             let mut sink = Vec::new();
             let res = interpret_function(&program, &resolution, &interner, func.name, &mut sink)
                 .map(|_| ())

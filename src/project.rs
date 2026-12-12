@@ -1,5 +1,6 @@
+use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwanManifest {
@@ -9,33 +10,211 @@ pub struct SwanManifest {
 }
 
 impl SwanManifest {
-    pub fn parse(content: &str) -> Self {
-        let mut name = String::from("swan_app");
-        let mut version = String::from("0.1.0");
-        let mut entry = String::from("src/main.swan");
+    pub fn parse(content: &str) -> Result<Self, String> {
+        let mut name: Option<String> = None;
+        let mut version: Option<String> = None;
+        let mut entry: Option<String> = None;
+        let mut seen_keys = HashSet::new();
+        let mut in_package_table = true;
 
-        for raw in content.lines() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') || line.starts_with('[') {
+        for (idx, raw) in content.lines().enumerate() {
+            let line_num = idx + 1;
+            let line = strip_toml_comment(raw).trim();
+            if line.is_empty() {
                 continue;
             }
-            if let Some((k, v)) = line.split_once('=') {
-                let key = k.trim();
-                let val = v.trim().trim_matches('"').trim_matches('\'');
-                match key {
-                    "name" => name = val.to_owned(),
-                    "version" => version = val.to_owned(),
-                    "entry" => entry = val.to_owned(),
-                    _ => {}
+            if line.starts_with('[') {
+                if !line.ends_with(']') {
+                    return Err(format!(
+                        "error: malformed table header in swan.toml at line {}\n",
+                        line_num
+                    ));
+                }
+                let table = line[1..line.len() - 1].trim();
+                if table == "package" {
+                    in_package_table = true;
+                    continue;
+                }
+                return Err(format!(
+                    "error: unsupported table `[{}]` in swan.toml at line {}\n",
+                    table, line_num
+                ));
+            }
+            if !in_package_table {
+                return Err(format!(
+                    "error: unexpected key outside [package] at line {}\n",
+                    line_num
+                ));
+            }
+
+            let Some((k, v)) = line.split_once('=') else {
+                return Err(format!(
+                    "error: expected `key = \"value\"` in swan.toml at line {}\n",
+                    line_num
+                ));
+            };
+            let key = k.trim();
+            if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err(format!(
+                    "error: invalid key `{}` in swan.toml at line {}\n",
+                    key, line_num
+                ));
+            }
+            if !seen_keys.insert(key.to_owned()) {
+                return Err(format!(
+                    "error: duplicate key `{}` in swan.toml at line {}\n",
+                    key, line_num
+                ));
+            }
+
+            let val = parse_toml_string(v.trim(), line_num)?;
+            match key {
+                "name" => name = Some(val),
+                "version" => version = Some(val),
+                "entry" => entry = Some(val),
+                other => {
+                    return Err(format!(
+                        "error: unknown field `{}` in swan.toml at line {}\n",
+                        other, line_num
+                    ));
                 }
             }
         }
-        Self {
+
+        let name = name.ok_or_else(|| "error: missing required field `name` in swan.toml\n".to_owned())?;
+        if !is_valid_project_name(&name) {
+            return Err(format!(
+                "error: invalid `name` `{}` in swan.toml (use letters, digits, `_`, or `-`)\n",
+                name
+            ));
+        }
+
+        let version =
+            version.ok_or_else(|| "error: missing required field `version` in swan.toml\n".to_owned())?;
+        if !is_valid_semver(&version) {
+            return Err(format!(
+                "error: invalid `version` `{}` in swan.toml (expected MAJOR.MINOR.PATCH)\n",
+                version
+            ));
+        }
+
+        let entry =
+            entry.ok_or_else(|| "error: missing required field `entry` in swan.toml\n".to_owned())?;
+        validate_entry_path(&entry)?;
+
+        Ok(Self {
             name,
             version,
             entry,
+        })
+    }
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_str = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_str && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            in_str = !in_str;
+        } else if !in_str && ch == '#' {
+            return &line[..idx];
         }
     }
+    line
+}
+
+fn parse_toml_string(raw: &str, line_num: usize) -> Result<String, String> {
+    if !raw.starts_with('"') || !raw.ends_with('"') || raw.len() < 2 {
+        return Err(format!(
+            "error: expected double-quoted string value in swan.toml at line {}\n",
+            line_num
+        ));
+    }
+    let inner = &raw[1..raw.len() - 1];
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            let esc = chars.next().ok_or_else(|| {
+                format!(
+                    "error: trailing backslash in string in swan.toml at line {}\n",
+                    line_num
+                )
+            })?;
+            match esc {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                other => {
+                    return Err(format!(
+                        "error: unknown escape `\\{}` in swan.toml at line {}\n",
+                        other, line_num
+                    ));
+                }
+            }
+        } else if ch == '"' {
+            return Err(format!(
+                "error: unexpected unescaped quote in swan.toml at line {}\n",
+                line_num
+            ));
+        } else {
+            out.push(ch);
+        }
+    }
+    Ok(out)
+}
+
+fn is_valid_project_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn is_valid_semver(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn validate_entry_path(entry: &str) -> Result<(), String> {
+    if entry.is_empty() {
+        return Err("error: `entry` path in swan.toml cannot be empty\n".to_owned());
+    }
+    let p = Path::new(entry);
+    if p.is_absolute() {
+        return Err(format!(
+            "error: `entry` path `{}` in swan.toml must be relative\n",
+            entry
+        ));
+    }
+    for comp in p.components() {
+        if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
+            return Err(format!(
+                "error: `entry` path `{}` in swan.toml cannot escape project root\n",
+                entry
+            ));
+        }
+    }
+    if p.extension().and_then(|e| e.to_str()) != Some("swan") {
+        return Err(format!(
+            "error: `entry` path `{}` in swan.toml must have `.swan` extension\n",
+            entry
+        ));
+    }
+    Ok(())
 }
 
 pub fn find_project_root(start: &Path) -> Option<PathBuf> {
@@ -53,15 +232,11 @@ pub fn load_manifest(root: &Path) -> Result<SwanManifest, String> {
     let path = root.join("swan.toml");
     let content = fs::read_to_string(&path)
         .map_err(|e| format!("error: failed to read `{}`: {}\n", path.display(), e))?;
-    Ok(SwanManifest::parse(&content))
+    SwanManifest::parse(&content)
 }
 
 pub fn create_new_project(name: &str, parent_dir: &Path) -> Result<PathBuf, String> {
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
+    if !is_valid_project_name(name) {
         return Err(format!(
             "error: invalid project name `{}` (use letters, digits, `_`, or `-`)\n",
             name
@@ -136,10 +311,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_swan_toml() {
-        let m = SwanManifest::parse("name = \"demo\"\nversion = \"0.2.0\"\nentry = \"app.swan\"\n");
-        assert_eq!(m.name, "demo");
-        assert_eq!(m.version, "0.2.0");
-        assert_eq!(m.entry, "app.swan");
+    fn parses_valid_swan_toml_with_package_table_and_comments() {
+        let toml = "# comment\n[package]\nname = \"demo_app\"\nversion = \"0.2.1\"\nentry = \"src/main.swan\" # inline\n";
+        let m = SwanManifest::parse(toml).expect("valid manifest");
+        assert_eq!(m.name, "demo_app");
+        assert_eq!(m.version, "0.2.1");
+        assert_eq!(m.entry, "src/main.swan");
+    }
+
+    #[test]
+    fn rejects_missing_required_fields() {
+        let err = SwanManifest::parse("name = \"demo\"\n").expect_err("missing version/entry");
+        assert!(err.contains("version"));
+    }
+
+    #[test]
+    fn rejects_unknown_field_with_line_number() {
+        let err = SwanManifest::parse("name = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.swan\"\nfoo = \"bar\"\n")
+            .expect_err("unknown field");
+        assert!(err.contains("unknown field `foo`"));
+        assert!(err.contains("line 4"));
+    }
+
+    #[test]
+    fn rejects_invalid_semver_and_traversal_entry() {
+        let err_ver = SwanManifest::parse("name = \"demo\"\nversion = \"1.0\"\nentry = \"src/main.swan\"\n")
+            .expect_err("bad semver");
+        assert!(err_ver.contains("version"));
+
+        let err_path = SwanManifest::parse("name = \"demo\"\nversion = \"0.1.0\"\nentry = \"../evil.swan\"\n")
+            .expect_err("traversal");
+        assert!(err_path.contains("escape project root"));
     }
 }

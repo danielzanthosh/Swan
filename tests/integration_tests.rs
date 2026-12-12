@@ -371,3 +371,39 @@ fn swan_new_creates_pure_swan_project_and_tests_pass() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_runner_reports_invalid_signatures_and_isolates_failures() {
+    let dir = std::env::temp_dir().join("swan_test_runner_cases");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let bad_sig = dir.join("bad_sig_test.swan");
+    std::fs::write(&bad_sig, "test_with_arg(x: Int) {\n    assert(x > 0)\n}\n").unwrap();
+    let err = swan::driver::run_test_file(&bad_sig).expect_err("invalid test signature");
+    assert!(err.contains("must take 0 parameters"));
+
+    let mixed = dir.join("mixed_test.swan");
+    std::fs::write(
+        &mixed,
+        "test_fail() {\n    assert(1 == 2)\n}\ntest_pass() {\n    assert(2 == 2)\n}\n",
+    )
+    .unwrap();
+    let results = swan::driver::run_test_file(&mixed).expect("mixed test file runs");
+    assert_eq!(results.len(), 2);
+    assert!(results[0].1.is_err());
+    assert!(results[1].1.is_ok());
+
+    // Verify CLI exits non-zero on zero-test directory
+    let empty_dir = dir.join("empty_proj");
+    std::fs::create_dir_all(&empty_dir).unwrap();
+    let exe = env!("CARGO_BIN_EXE_swan");
+    let status = std::process::Command::new(exe)
+        .arg("test")
+        .current_dir(&empty_dir)
+        .status()
+        .expect("run swan test");
+    assert!(!status.success(), "zero tests must exit non-zero");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

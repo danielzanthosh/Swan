@@ -1434,7 +1434,7 @@ impl<'a> TypeChecker<'a> {
                     .with_help(format!("consider declaring it as `mut {}`", name)),
                 );
             }
-            DefKind::Param => {
+            DefKind::Param { .. } => {
                 let name = self.interner.resolve(def_info.name);
                 self.diags.push(Diagnostic::error(
                     "E0384",

@@ -13,7 +13,7 @@ name(param1: Type1, param2: Type2) -> ReturnType {
 }
 ```
 - When `-> ReturnType` is omitted, the return type defaults to `Unit`.
-- Parameters are immutable bindings by default inside the function body.
+- Parameters are immutable shared-borrow bindings by default inside the function body; prefixing a parameter with `own` (`own x: Type`) transfers ownership from the caller.
 
 ### Examples
 ```swan

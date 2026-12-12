@@ -1,8 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
+use crate::ast::ParamMode;
 use crate::diagnostics::{Diagnostic, DiagnosticBag};
 use crate::mir::{BasicBlockId, MirBody, MirStmt, Terminator};
-use crate::resolve::{DefId, ResolutionMap};
+use crate::resolve::{DefId, DefKind, ResolutionMap};
 use crate::source::{Span, StringInterner};
 use crate::typecheck::{Type, TypeCheckResult, TypeId};
 
@@ -41,10 +42,11 @@ fn is_copy_type(ty_id: TypeId, tc: &TypeCheckResult, visiting: &mut HashSet<DefI
             if !visiting.insert(*def_id) {
                 return false;
             }
-            let copy = tc
-                .struct_fields
-                .get(def_id)
-                .is_some_and(|fields| fields.iter().all(|(_, fty)| is_copy_type(*fty, tc, visiting)));
+            let copy = tc.struct_fields.get(def_id).is_some_and(|fields| {
+                fields
+                    .iter()
+                    .all(|(_, fty)| is_copy_type(*fty, tc, visiting))
+            });
             visiting.remove(def_id);
             copy
         }
@@ -62,6 +64,89 @@ fn is_copy_type(ty_id: TypeId, tc: &TypeCheckResult, visiting: &mut HashSet<DefI
     }
 }
 
+fn is_def_copy(def_id: DefId, tc: &TypeCheckResult) -> bool {
+    tc.def_types
+        .get(&def_id)
+        .is_some_and(|ty| is_copy_type(*ty, tc, &mut HashSet::new()))
+}
+
+fn transfer_block(
+    body: &MirBody,
+    bb_id: BasicBlockId,
+    mut state: HashMap<DefId, VarState>,
+    resolution: &ResolutionMap,
+    tc: &TypeCheckResult,
+    interner: &StringInterner,
+    mut diags: Option<&mut DiagnosticBag>,
+) -> HashMap<DefId, VarState> {
+    let bb = &body.blocks[bb_id.0];
+    for stmt in &bb.stmts {
+        match stmt {
+            MirStmt::Assign { dest, .. } => {
+                state.insert(*dest, VarState::Initialized);
+            }
+            MirStmt::Move { def_id, span } => {
+                let copy = is_def_copy(*def_id, tc);
+                if !copy {
+                    if let DefKind::Param {
+                        mode: ParamMode::Borrow,
+                    } = resolution.def(*def_id).kind
+                    {
+                        if let Some(ref mut bag) = diags {
+                            let name = interner.resolve(resolution.def(*def_id).name);
+                            bag.push(
+                                Diagnostic::error(
+                                    "E0383",
+                                    format!("cannot move out of borrowed parameter `{}`", name),
+                                    *span,
+                                )
+                                .with_help(format!(
+                                    "consider declaring the parameter as `own {}`",
+                                    name
+                                )),
+                            );
+                        }
+                        continue;
+                    }
+                    if let Some(VarState::Moved(prev_span)) = state.get(def_id).copied() {
+                        if let Some(ref mut bag) = diags {
+                            let name = interner.resolve(resolution.def(*def_id).name);
+                            bag.push(
+                                Diagnostic::error(
+                                    "E0382",
+                                    format!("use of moved value `{}`", name),
+                                    *span,
+                                )
+                                .with_label("value used here after move")
+                                .with_note(prev_span, "value moved here"),
+                            );
+                        }
+                    } else {
+                        state.insert(*def_id, VarState::Moved(*span));
+                    }
+                }
+            }
+            MirStmt::Borrow { def_id, span } => {
+                if let Some(VarState::Moved(prev_span)) = state.get(def_id).copied()
+                    && let Some(ref mut bag) = diags
+                {
+                    let name = interner.resolve(resolution.def(*def_id).name);
+                    bag.push(
+                        Diagnostic::error(
+                            "E0382",
+                            format!("borrow of moved value `{}`", name),
+                            *span,
+                        )
+                        .with_label("value borrowed here after move")
+                        .with_note(prev_span, "value moved here"),
+                    );
+                }
+            }
+        }
+    }
+    state
+}
+
 fn check_body(
     body: &MirBody,
     resolution: &ResolutionMap,
@@ -73,66 +158,21 @@ fn check_body(
         return;
     }
 
-    // Forward dataflow over CFG blocks (max iterations bounded for loops)
+    // Proper worklist-based fixed-point dataflow analysis (no arbitrary iteration cap).
+    // Lattice per variable: None < Initialized < Moved(first_span).
+    // Because the variable set is finite and `merge_states` is strictly monotonic,
+    // the worklist is mathematically guaranteed to converge to a unique fixed point.
     let mut in_states: Vec<Option<HashMap<DefId, VarState>>> = vec![None; body.blocks.len()];
     in_states[0] = Some(HashMap::new());
 
-    let mut worklist = vec![BasicBlockId(0)];
-    let mut visits = vec![0usize; body.blocks.len()];
+    let mut worklist = VecDeque::new();
+    worklist.push_back(BasicBlockId(0));
 
-    while let Some(bb_id) = worklist.pop() {
-        visits[bb_id.0] += 1;
-        if visits[bb_id.0] > 16 {
-            continue;
-        }
-        let mut state = in_states[bb_id.0].clone().unwrap_or_default();
-        let bb = &body.blocks[bb_id.0];
+    while let Some(bb_id) = worklist.pop_front() {
+        let initial = in_states[bb_id.0].clone().unwrap_or_default();
+        let out_state = transfer_block(body, bb_id, initial, resolution, tc, interner, None);
 
-        for stmt in &bb.stmts {
-            match stmt {
-                MirStmt::Assign { dest, .. } => {
-                    state.insert(*dest, VarState::Initialized);
-                }
-                MirStmt::Move { def_id, span } => {
-                    let is_copy = tc
-                        .def_types
-                        .get(def_id)
-                        .is_some_and(|ty| is_copy_type(*ty, tc, &mut HashSet::new()));
-                    if !is_copy {
-                        if let Some(VarState::Moved(prev_span)) = state.get(def_id).copied() {
-                            let name = interner.resolve(resolution.def(*def_id).name);
-                            diags.push(
-                                Diagnostic::error(
-                                    "E0382",
-                                    format!("use of moved value `{}`", name),
-                                    *span,
-                                )
-                                .with_label("value used here after move")
-                                .with_note(prev_span, "value moved here"),
-                            );
-                        } else {
-                            state.insert(*def_id, VarState::Moved(*span));
-                        }
-                    }
-                }
-                MirStmt::Borrow { def_id, span } => {
-                    if let Some(VarState::Moved(prev_span)) = state.get(def_id).copied() {
-                        let name = interner.resolve(resolution.def(*def_id).name);
-                        diags.push(
-                            Diagnostic::error(
-                                "E0382",
-                                format!("borrow of moved value `{}`", name),
-                                *span,
-                            )
-                            .with_label("value borrowed here after move")
-                            .with_note(prev_span, "value moved here"),
-                        );
-                    }
-                }
-            }
-        }
-
-        let succs: Vec<BasicBlockId> = match bb.terminator {
+        let succs: Vec<BasicBlockId> = match body.blocks[bb_id.0].terminator {
             Terminator::Goto(next) => vec![next],
             Terminator::Branch { then_bb, else_bb } => vec![then_bb, else_bb],
             Terminator::Return => Vec::new(),
@@ -140,14 +180,29 @@ fn check_body(
         for succ in succs {
             let changed = match &mut in_states[succ.0] {
                 None => {
-                    in_states[succ.0] = Some(state.clone());
+                    in_states[succ.0] = Some(out_state.clone());
                     true
                 }
-                Some(existing) => merge_states(existing, &state),
+                Some(existing) => merge_states(existing, &out_state),
             };
-            if changed {
-                worklist.push(succ);
+            if changed && !worklist.contains(&succ) {
+                worklist.push_back(succ);
             }
+        }
+    }
+
+    // Emit diagnostics in a single deterministic pass over converged states.
+    for (idx, state_opt) in in_states.iter().enumerate() {
+        if let Some(state) = state_opt {
+            transfer_block(
+                body,
+                BasicBlockId(idx),
+                state.clone(),
+                resolution,
+                tc,
+                interner,
+                Some(diags),
+            );
         }
     }
 }
@@ -164,7 +219,7 @@ fn merge_states(target: &mut HashMap<DefId, VarState>, incoming: &HashMap<DefId,
                 target.insert(def_id, inc_state);
                 changed = true;
             }
-            _ => {}
+            Some(VarState::Moved(_)) | Some(VarState::Initialized) => {}
         }
     }
     changed
@@ -195,11 +250,15 @@ mod tests {
     }
 
     #[test]
-    fn allows_adaptive_borrow_for_print() {
+    fn allows_borrow_by_default_on_user_fn_and_print() {
         let src = r#"
+log_twice(s: String) {
+    print(s)
+    print(s)
+}
 main() {
     s := "Swan"
-    print(s)
+    log_twice(s)
     print(s)
 }
 "#;
@@ -208,9 +267,9 @@ main() {
     }
 
     #[test]
-    fn rejects_use_after_move_of_string() {
+    fn rejects_use_after_move_with_own_param() {
         let src = r#"
-consume(s: String) {
+consume(own s: String) {
     print(s)
 }
 main() {
@@ -225,9 +284,71 @@ main() {
     }
 
     #[test]
+    fn rejects_moving_out_of_borrowed_param() {
+        let src = r#"
+bad(s: String) -> String {
+    return s
+}
+main() {
+    print(bad("hi"))
+}
+"#;
+        let diags = check_own(src);
+        assert!(diags.has_errors());
+        assert_eq!(diags.items()[0].code, "E0383");
+    }
+
+    #[test]
+    fn rejects_conditional_move_merged_after_branch() {
+        let src = r#"
+consume(own s: String) { print(s) }
+main() {
+    s := "hello"
+    if true {
+        consume(s)
+    }
+    print(s)
+}
+"#;
+        let diags = check_own(src);
+        assert!(diags.has_errors());
+        assert_eq!(diags.items()[0].code, "E0382");
+    }
+
+    #[test]
+    fn rejects_move_in_loop_across_back_edge() {
+        let src = r#"
+consume(own s: String) { print(s) }
+main() {
+    s := "looped"
+    mut i := 0
+    while i < 3 {
+        consume(s)
+        i += 1
+    }
+}
+"#;
+        let diags = check_own(src);
+        assert!(diags.has_errors());
+        assert_eq!(diags.items()[0].code, "E0382");
+    }
+
+    #[test]
+    fn handles_large_cfg_exceeding_16_blocks() {
+        let mut src = String::from("consume(own s: String) { print(s) }\nmain() {\n    mut s := \"x\"\n");
+        for i in 0..25 {
+            src.push_str(&format!("    if {} < 10 {{ s = \"y\" }}\n", i));
+        }
+        src.push_str("    consume(s)\n    print(s)\n}\n");
+        let diags = check_own(&src);
+        assert!(diags.has_errors());
+        assert_eq!(diags.items()[0].code, "E0382");
+    }
+
+    #[test]
     fn allows_reinitialization_after_move() {
         let src = r#"
-consume(s: String) {
+consume(own s: String) {
     print(s)
 }
 main() {

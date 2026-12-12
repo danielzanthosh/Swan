@@ -33,35 +33,46 @@ Crucially: **Adaptive Ownership is deterministic static analysis, never runtime 
 
 In Rust, developers must manually write `&x`, `&mut x`, `.clone()`, and explicit lifetime parameters `'a` in many places. Swan proposes to **infer borrowing at call sites and local scopes** when unambiguous:
 
-### 3.1 Parameter Passing Modes (Inferred vs Explicit)
+### 3.1 Parameter Passing Modes (`[Committed]` / `[Implemented]` for `own` & use-after-move)
 Instead of forcing callers to write `&` at every call site:
-- **Read-only parameter (`name: String`)**: The compiler treats a non-mutated parameter as a **shared borrow** by default if the function does not consume (move/store/return) it, OR the signature explicitly declares ownership transfer (`own name: String` / `move`? — to be finalized).
-  - *Wait—important architectural check!* If a function's calling convention (borrow vs move) were inferred from its *body*, changing the function's implementation would silently break callers!
-  - **Recommended Rule (`[Proposed]`)**:
-    - **Function signatures** must have explicit, stable ownership semantics (e.g., parameters default to **borrowed** `in`/read-only, while `mut` parameters borrow mutably, and `own`/`consume` parameters take ownership).
-    - **Call sites** do NOT require `&` or `&mut` sigils when the compiler can prove a temporary borrow is safe—unless `mut` is passed (consider requiring `mut x` at call site for explicitness, like Swift's `&x` or C#'s `ref`? Needs discussion!).
-    - **Lifetimes** inside function signatures are inferred via deterministic elision rules (covering ~90% of cases), requiring explicit lifetime annotations only when multiple input borrows could alias an output borrow ambiguously.
+- **Function signatures** have explicit, stable ownership semantics:
+  - **Default (`name: String`)**: Read-only **shared borrow**. The caller retains ownership of the argument, and the callee cannot move out of `name` (`E0383`).
+  - **Ownership transfer (`own name: String`)**: **Move**. Ownership transfers from the caller to the callee at the call site; the caller cannot use the moved variable afterward (`E0382`) unless re-initialized.
+  - **Mutable borrow (`mut name: String`)** (`[Proposed]` for Phase 5.2): Exclusive mutable borrow.
+- **Call sites** do NOT require `&` sigils.
+- **Lifetimes** (`[Proposed]` for Phase 5.2) will be inferred via deterministic elision rules, requiring annotations only when multiple input borrows could alias an output borrow ambiguously.
 
-### Examples (Illustrative `[Speculative]`)
+### Examples (Valid)
 ```swan
 // `s` is borrowed read-only; caller keeps ownership of `greeting`
-length(s: String) -> Int {
-    s.len()
+log_twice(s: String) {
+    print(s)
+    print(s)
+}
+
+consume(own s: String) {
+    print(s)
 }
 
 main() {
     greeting := "Hello"
-    n := length(greeting)
-    print(greeting) // VALID: `greeting` was only borrowed, not moved!
+    log_twice(greeting) // VALID: `greeting` was borrowed
+    print(greeting)     // VALID: caller still owns `greeting`
+    consume(greeting)   // VALID: ownership moved to `consume`
 }
 ```
 
 ### Invalid Example (Caught at Compile Time)
 ```swan
-mut items := [1, 2, 3]
-first := items[0] // suppose this borrows `items`
-items.push(4)     // INVALID: cannot mutate `items` while `first` borrows it
-print(first)
+consume(own s: String) {
+    print(s)
+}
+
+main() {
+    greeting := "Hello"
+    consume(greeting)
+    print(greeting) // INVALID (E0382): `greeting` was moved into `consume`
+}
 ```
 
 ---

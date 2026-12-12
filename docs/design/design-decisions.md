@@ -79,3 +79,16 @@ This document records major architectural and language design decisions for Swan
 - **Context**: Clean Swift/Go-like syntax without semicolon noise.
 - **Decision**: Newlines terminate statements unless elided inside `(...)`/`[...]`, after binary/unary continuation operators, or before `.` / `|>` / `else`. Optional `;` is supported for single-line statements.
 - **Trade-offs**: Requires careful lexer/parser coordination (e.g., `ExprNoStruct` in `if`/`while` conditions), which is well-understood and proven in Go, Swift, and Rust.
+
+---
+
+## ADR-009: Function Parameter Ownership Semantics (Borrow-by-Default + `own`)
+- **Status**: Accepted (`[Committed]`)
+- **Context**: The initial v0.1 implementation moved non-`Copy` arguments on every user function call while borrowing on built-in `print`/`assert`, conflicting with `docs/specification/ownership.md` Section 3.1.
+- **Options Evaluated**:
+  1. *Move-by-default (Rust-style)*: Predictable and simple, but without `&T` sigils in everyday syntax, ordinary read-only calls (`log(name)`, `len(name)`) unexpectedly consume arguments, hurting beginner ergonomics and contradicting Adaptive Ownership.
+  2. *Explicit ownership on every parameter*: Maximum explicitness, but adds annotation ceremony to every function signature.
+  3. *Borrow-by-default with explicit `own`*: Parameters (`f(x: String)`) default to a read-only shared borrow; callers keep ownership and need no `&` sigils. Functions that consume/store/return ownership must declare `f(own x: String)`, causing a deterministic move at the call site.
+- **Decision**: **Borrow-by-default with explicit `own`** (Option 3).
+- **Rationale**: Aligns `print(x)` and user functions (`greet(x)`) under one uniform rule, requires zero `&` ceremony for the 90% read-only case, makes ownership transfer explicit in function signatures (stable API boundaries, never inferred from function bodies), and compiles cleanly to MIR/LLVM.
+- **Consequences**: Moving a borrowed non-`Copy` parameter (e.g., returning it or passing it to an `own` parameter) is a compile-time ownership error (`E0383`).

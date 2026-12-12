@@ -104,11 +104,18 @@ pub struct FnDecl {
     pub span: Span,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ParamMode {
+    Borrow,
+    Own,
+}
+
 #[derive(Debug, Clone)]
 pub struct Param {
     pub id: NodeId,
     pub is_self: bool,
     pub mutable: bool,
+    pub mode: ParamMode,
     pub name: Symbol,
     pub ty: Option<TypeExpr>,
     pub span: Span,

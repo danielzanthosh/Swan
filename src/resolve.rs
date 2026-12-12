@@ -18,7 +18,7 @@ pub enum DefKind {
     BuiltinPrint,
     BuiltinAssert,
     BuiltinPanic,
-    Param,
+    Param { mode: ParamMode },
     Local { mutable: bool },
 }
 
@@ -44,6 +44,8 @@ pub struct ResolutionMap {
     pub module_exports: HashMap<(DefId, Symbol), (DefId, bool)>,
     /// `variant_name -> (enum_def_id, variant_def_id)` for prelude `Option` / `Result`
     pub prelude_variants: HashMap<Symbol, (DefId, DefId)>,
+    /// `(fn_def_id) -> param modes`
+    pub fn_param_modes: HashMap<DefId, Vec<ParamMode>>,
     pub option_def: Option<DefId>,
     pub result_def: Option<DefId>,
     pub builtin_print: Option<DefId>,
@@ -217,6 +219,10 @@ impl<'a> Resolver<'a> {
                     self.scopes[0].insert(func.name, def_id);
                     self.map.node_to_def.insert(func.id, def_id);
                     self.map.functions_by_name.insert(func.name, def_id);
+                    self.map.fn_param_modes.insert(
+                        def_id,
+                        func.params.iter().map(|p| p.mode).collect(),
+                    );
                 }
                 Item::Struct(s) => {
                     if let Some(&prev_id) = self.map.types_by_name.get(&s.name) {
@@ -290,6 +296,10 @@ impl<'a> Resolver<'a> {
                             self.map
                                 .module_exports
                                 .insert((mod_def, f.name), (fdef, f.is_pub));
+                            self.map.fn_param_modes.insert(
+                                fdef,
+                                f.params.iter().map(|p| p.mode).collect(),
+                            );
                         }
                     }
                 }
@@ -326,6 +336,10 @@ impl<'a> Resolver<'a> {
                     let m_def = self.alloc_def(method.name, DefKind::Method, method.name_span);
                     self.map.node_to_def.insert(method.id, m_def);
                     self.map.methods.insert((target_def, method.name), m_def);
+                    self.map.fn_param_modes.insert(
+                        m_def,
+                        method.params.iter().map(|p| p.mode).collect(),
+                    );
                 }
             }
         }
@@ -368,7 +382,12 @@ impl<'a> Resolver<'a> {
     fn resolve_function(&mut self, func: &FnDecl) {
         self.push_scope();
         for param in &func.params {
-            self.declare_in_current_scope(param.id, param.name, DefKind::Param, param.span);
+            self.declare_in_current_scope(
+                param.id,
+                param.name,
+                DefKind::Param { mode: param.mode },
+                param.span,
+            );
         }
         self.resolve_block_inner(&func.body);
         self.pop_scope();
@@ -514,7 +533,12 @@ impl<'a> Resolver<'a> {
             ExprKind::Closure { params, body } => {
                 self.push_scope();
                 for p in params {
-                    self.declare_in_current_scope(p.id, p.name, DefKind::Param, p.span);
+                    self.declare_in_current_scope(
+                        p.id,
+                        p.name,
+                        DefKind::Param { mode: ParamMode::Borrow },
+                        p.span,
+                    );
                 }
                 self.resolve_expr(body);
                 self.pop_scope();

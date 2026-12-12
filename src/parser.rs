@@ -370,11 +370,19 @@ impl<'a> Parser<'a> {
                         id: self.alloc_id(),
                         is_self: true,
                         mutable,
+                        mode: ParamMode::Borrow,
                         name: self.self_sym,
                         ty: None,
                         span: start_sp.merge(self_tok.span),
                     });
                 } else {
+                    let mut p_start = self.peek().span;
+                    let mode = if *self.peek_kind() == TokenKind::Own {
+                        p_start = self.bump().span;
+                        ParamMode::Own
+                    } else {
+                        ParamMode::Borrow
+                    };
                     let (p_name, p_span) = self.expect_ident("expected parameter name")?;
                     self.expect(&TokenKind::Colon, "expected `:` after parameter name")?;
                     let ty = self.parse_type_expr()?;
@@ -383,9 +391,10 @@ impl<'a> Parser<'a> {
                         id: self.alloc_id(),
                         is_self: false,
                         mutable: false,
+                        mode,
                         name: p_name,
                         ty: Some(ty),
-                        span: p_span.merge(end_span),
+                        span: p_start.merge(p_span).merge(end_span),
                     });
                 }
                 if *self.peek_kind() == TokenKind::Comma {

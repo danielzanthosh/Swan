@@ -214,7 +214,7 @@ fn panic_aborts_with_runtime_error() {
 #[test]
 fn runs_generics_option_result_and_try_operator() {
     let src = r#"
-identity<T>(x: T) -> T {
+identity<T>(own x: T) -> T {
     x
 }
 
@@ -305,7 +305,7 @@ fn runs_multi_file_import_and_enforces_pub() {
 #[test]
 fn rejects_use_after_move_end_to_end() {
     let src = r#"
-consume(s: String) {
+consume(own s: String) {
     print(s)
 }
 main() {
@@ -317,6 +317,33 @@ main() {
     let err = check_source("move_err.swan", src).expect_err("use after move should fail");
     assert!(err.contains("E0382"));
     assert!(err.contains("moved value"));
+}
+
+#[test]
+fn runs_nested_loops_with_break_and_continue() {
+    let src = r#"
+main() {
+    mut total := 0
+    mut i := 0
+    while i < 4 {
+        i += 1
+        mut j := 0
+        while j < 5 {
+            j += 1
+            if j == 2 {
+                continue
+            }
+            if j == 4 {
+                break
+            }
+            total += 1
+        }
+    }
+    print(total)
+}
+"#;
+    let out = run_to_string(src).expect("nested loops should succeed");
+    assert_eq!(out, "8\n");
 }
 
 #[test]

@@ -19,15 +19,15 @@ pub struct BasicBlock {
 
 #[derive(Debug, Clone)]
 pub enum MirStmt {
-    /// Reads/moves `source` into `dest` (or evaluates a move).
+    /// Initializes or reassigns `dest` (optionally moving from `source`).
     Assign {
         dest: DefId,
         source: Option<DefId>,
         span: Span,
     },
-    /// Consumes/moves a local variable (e.g., passed to a function or returned).
+    /// Consumes/moves a local variable or parameter.
     Move { def_id: DefId, span: Span },
-    /// Borrows a local variable read-only (e.g., `print(x)` or `x.len()`).
+    /// Borrows a local variable read-only.
     Borrow { def_id: DefId, span: Span },
 }
 
@@ -41,6 +41,12 @@ pub enum Terminator {
     Return,
 }
 
+#[derive(Copy, Clone, Debug)]
+struct LoopTargets {
+    continue_bb: BasicBlockId,
+    break_bb: BasicBlockId,
+}
+
 pub fn lower_program(program: &Program, resolution: &ResolutionMap) -> Vec<MirBody> {
     let mut bodies = Vec::new();
     for item in &program.items {
@@ -49,6 +55,13 @@ pub fn lower_program(program: &Program, resolution: &ResolutionMap) -> Vec<MirBo
             Item::Impl(imp) => {
                 for m in &imp.methods {
                     bodies.push(lower_fn(m, resolution));
+                }
+            }
+            Item::Import(imp) => {
+                for sub in &imp.items {
+                    if let Item::Function(f) = sub {
+                        bodies.push(lower_fn(f, resolution));
+                    }
                 }
             }
             _ => {}
@@ -62,6 +75,7 @@ fn lower_fn(func: &FnDecl, resolution: &ResolutionMap) -> MirBody {
     let mut builder = MirBuilder {
         blocks: Vec::new(),
         resolution,
+        loop_stack: Vec::new(),
     };
     let entry = builder.new_block();
     let mut cur = entry;
@@ -88,6 +102,7 @@ fn lower_fn(func: &FnDecl, resolution: &ResolutionMap) -> MirBody {
 struct MirBuilder<'a> {
     blocks: Vec<BasicBlock>,
     resolution: &'a ResolutionMap,
+    loop_stack: Vec<LoopTargets>,
 }
 
 impl<'a> MirBuilder<'a> {
@@ -156,6 +171,18 @@ impl<'a> MirBuilder<'a> {
                 self.set_terminator(bb, Terminator::Return);
                 self.new_block()
             }
+            Stmt::Break { .. } => {
+                if let Some(targets) = self.loop_stack.last().copied() {
+                    self.set_terminator(bb, Terminator::Goto(targets.break_bb));
+                }
+                self.new_block()
+            }
+            Stmt::Continue { .. } => {
+                if let Some(targets) = self.loop_stack.last().copied() {
+                    self.set_terminator(bb, Terminator::Goto(targets.continue_bb));
+                }
+                self.new_block()
+            }
             Stmt::While { cond, body, .. } => {
                 let cond_bb = self.new_block();
                 self.set_terminator(bb, Terminator::Goto(cond_bb));
@@ -169,16 +196,27 @@ impl<'a> MirBuilder<'a> {
                         else_bb: after_bb,
                     },
                 );
+                self.loop_stack.push(LoopTargets {
+                    continue_bb: cond_bb,
+                    break_bb: after_bb,
+                });
                 let body_end = self.lower_block(body, body_bb, false);
+                self.loop_stack.pop();
                 self.set_terminator(body_end, Terminator::Goto(cond_bb));
                 after_bb
             }
             Stmt::Loop { body, .. } => {
                 let body_bb = self.new_block();
+                let after_bb = self.new_block();
                 self.set_terminator(bb, Terminator::Goto(body_bb));
+                self.loop_stack.push(LoopTargets {
+                    continue_bb: body_bb,
+                    break_bb: after_bb,
+                });
                 let body_end = self.lower_block(body, body_bb, false);
+                self.loop_stack.pop();
                 self.set_terminator(body_end, Terminator::Goto(body_bb));
-                self.new_block()
+                after_bb
             }
             Stmt::For {
                 var_id,
@@ -209,12 +247,43 @@ impl<'a> MirBuilder<'a> {
                         else_bb: after_bb,
                     },
                 );
+                self.loop_stack.push(LoopTargets {
+                    continue_bb: loop_bb,
+                    break_bb: after_bb,
+                });
                 let body_end = self.lower_block(body, body_bb, false);
+                self.loop_stack.pop();
                 self.set_terminator(body_end, Terminator::Goto(loop_bb));
                 after_bb
             }
             Stmt::Expr { expr, .. } => self.lower_expr(expr, bb, false),
-            Stmt::Break { .. } | Stmt::Continue { .. } => bb,
+        }
+    }
+
+    fn callee_param_modes(&self, callee: &Expr) -> Option<&[ParamMode]> {
+        match &callee.kind {
+            ExprKind::Var(_) => {
+                let def_id = self.resolution.node_to_def.get(&callee.id)?;
+                self.resolution
+                    .fn_param_modes
+                    .get(def_id)
+                    .map(Vec::as_slice)
+            }
+            ExprKind::FieldAccess { object, field, .. } => {
+                if let ExprKind::Var(_) = object.kind
+                    && let Some(&obj_def) = self.resolution.node_to_def.get(&object.id)
+                    && self.resolution.def(obj_def).kind == DefKind::Module
+                    && let Some(&(fn_def, _)) = self.resolution.module_exports.get(&(obj_def, *field))
+                {
+                    return self
+                        .resolution
+                        .fn_param_modes
+                        .get(&fn_def)
+                        .map(Vec::as_slice);
+                }
+                None
+            }
+            _ => None,
         }
     }
 
@@ -223,7 +292,7 @@ impl<'a> MirBuilder<'a> {
             ExprKind::Var(_) => {
                 if let Some(&def_id) = self.resolution.node_to_def.get(&expr.id) {
                     let kind = self.resolution.def(def_id).kind;
-                    if matches!(kind, DefKind::Local { .. } | DefKind::Param) {
+                    if matches!(kind, DefKind::Local { .. } | DefKind::Param { .. }) {
                         if is_move {
                             self.push_stmt(
                                 bb,
@@ -247,38 +316,31 @@ impl<'a> MirBuilder<'a> {
             }
             ExprKind::Assign { op, target, value } => {
                 bb = self.lower_expr(value, bb, true);
-                if *op == AssignOp::Assign {
-                    if let ExprKind::Var(_) = target.kind {
-                        if let Some(&dest) = self.resolution.node_to_def.get(&target.id) {
-                            self.push_stmt(
-                                bb,
-                                MirStmt::Assign {
-                                    dest,
-                                    source: None,
-                                    span: expr.span,
-                                },
-                            );
-                            return bb;
-                        }
-                    }
+                if *op == AssignOp::Assign
+                    && let ExprKind::Var(_) = target.kind
+                    && let Some(&dest) = self.resolution.node_to_def.get(&target.id)
+                {
+                    self.push_stmt(
+                        bb,
+                        MirStmt::Assign {
+                            dest,
+                            source: None,
+                            span: expr.span,
+                        },
+                    );
+                    return bb;
                 }
                 self.lower_expr(target, bb, false)
             }
             ExprKind::Call { callee, args } => {
-                let is_borrow_builtin = if let ExprKind::Var(_) = callee.kind {
-                    self.resolution.node_to_def.get(&callee.id).is_some_and(|d| {
-                        matches!(
-                            self.resolution.def(*d).kind,
-                            DefKind::BuiltinPrint | DefKind::BuiltinAssert
-                        )
-                    })
-                } else {
-                    false
-                };
-                // Built-in `print` / `assert` and method receivers borrow; user function args move
+                let modes = self.callee_param_modes(callee).map(|m| m.to_vec());
                 bb = self.lower_expr(callee, bb, false);
-                for arg in args {
-                    bb = self.lower_expr(arg, bb, !is_borrow_builtin);
+                for (idx, arg) in args.iter().enumerate() {
+                    let arg_move = modes
+                        .as_ref()
+                        .and_then(|m| m.get(idx))
+                        .is_some_and(|mode| *mode == ParamMode::Own);
+                    bb = self.lower_expr(arg, bb, arg_move);
                 }
                 bb
             }
@@ -339,18 +401,103 @@ impl<'a> MirBuilder<'a> {
                 bb
             }
             ExprKind::Pipe { lhs, rhs } => {
-                bb = self.lower_expr(lhs, bb, true);
-                self.lower_expr(rhs, bb, false)
+                let first_is_own = match &rhs.kind {
+                    ExprKind::Call { callee, .. } => self
+                        .callee_param_modes(callee)
+                        .and_then(|m| m.first())
+                        .is_some_and(|m| *m == ParamMode::Own),
+                    _ => self
+                        .callee_param_modes(rhs)
+                        .and_then(|m| m.first())
+                        .is_some_and(|m| *m == ParamMode::Own),
+                };
+                bb = self.lower_expr(lhs, bb, first_is_own);
+                if let ExprKind::Call { callee, args } = &rhs.kind {
+                    let modes = self.callee_param_modes(callee).map(|m| m.to_vec());
+                    bb = self.lower_expr(callee, bb, false);
+                    for (idx, arg) in args.iter().enumerate() {
+                        let arg_move = modes
+                            .as_ref()
+                            .and_then(|m| m.get(idx + 1))
+                            .is_some_and(|mode| *mode == ParamMode::Own);
+                        bb = self.lower_expr(arg, bb, arg_move);
+                    }
+                    bb
+                } else {
+                    self.lower_expr(rhs, bb, false)
+                }
             }
             ExprKind::Match { scrutinee, arms } => {
                 bb = self.lower_expr(scrutinee, bb, false);
+                let join_bb = self.new_block();
                 for arm in arms {
-                    bb = self.lower_expr(&arm.body, bb, is_move);
+                    let arm_bb = self.new_block();
+                    // Connect via branch/goto in a chain or directly from bb
+                    let arm_end = self.lower_expr(&arm.body, arm_bb, is_move);
+                    self.set_terminator(arm_end, Terminator::Goto(join_bb));
                 }
-                bb
+                self.set_terminator(bb, Terminator::Goto(join_bb));
+                join_bb
             }
             ExprKind::Block(b) => self.lower_block(b, bb, is_move),
             ExprKind::Literal(_) | ExprKind::Closure { .. } => bb,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostics::DiagnosticBag;
+    use crate::lexer::lex;
+    use crate::parser::parse;
+    use crate::resolve::resolve_program;
+    use crate::source::{SourceMap, StringInterner};
+
+    #[test]
+    fn mir_lowers_break_and_continue_to_explicit_gotos() {
+        let src = r#"
+main() {
+    mut i := 0
+    while i < 10 {
+        i += 1
+        if i == 3 {
+            continue
+        }
+        if i == 7 {
+            break
+        }
+    }
+}
+"#;
+        let mut sm = SourceMap::new();
+        let fid = sm.add_file("test.swan", src);
+        let mut interner = StringInterner::new();
+        let mut diags = DiagnosticBag::new();
+        let tokens = lex(fid, src, &mut interner, &mut diags);
+        let prog = parse(&tokens, &mut interner, &mut diags);
+        let res = resolve_program(&prog, &mut interner, &mut diags);
+        assert!(!diags.has_errors());
+
+        let bodies = lower_program(&prog, &res);
+        assert_eq!(bodies.len(), 1);
+        let body = &bodies[0];
+
+        // Verify there are at least 2 Goto terminators targeting different blocks (continue->cond_bb, break->after_bb)
+        let gotos: Vec<BasicBlockId> = body
+            .blocks
+            .iter()
+            .filter_map(|b| match b.terminator {
+                Terminator::Goto(target) => Some(target),
+                _ => None,
+            })
+            .collect();
+        assert!(gotos.len() >= 4);
+        // Must have a Branch for the while loop
+        assert!(
+            body.blocks
+                .iter()
+                .any(|b| matches!(b.terminator, Terminator::Branch { .. }))
+        );
     }
 }

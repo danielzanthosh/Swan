@@ -301,3 +301,20 @@ fn runs_multi_file_import_and_enforces_pub() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rejects_use_after_move_end_to_end() {
+    let src = r#"
+consume(s: String) {
+    print(s)
+}
+main() {
+    s := "Swan"
+    consume(s)
+    print(s)
+}
+"#;
+    let err = check_source("move_err.swan", src).expect_err("use after move should fail");
+    assert!(err.contains("E0382"));
+    assert!(err.contains("moved value"));
+}

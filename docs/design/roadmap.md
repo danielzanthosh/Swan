@@ -1,7 +1,8 @@
 # Swan Development Roadmap & `0.0.1` Implementation Plan
 
-> **Current Phase:** Phase 0 (Specification & Architecture) — **Complete (Draft v0.1)**  
-> **Next Milestone:** Swan `0.0.1` Vertical Slice
+> **Current Version:** Swan `0.1.0`  
+> **Completed:** Phase 0 (Spec & Architecture), Phase 1–3 (`0.0.1` Core), Phase 4 (`struct`/`impl`/`enum`/`match`, collections, closures, pipelines, generics, `Option`/`Result` + `?`, multi-file `import`/`pub`), Initial Phase 5 (MIR lowering + use-after-move checker), and Initial Phase 7 (`swan fmt`, `swan lsp`, VS Code & Zed extensions).  
+> **Next Milestone:** Phase 5 Borrow Checker (exclusivity/lifetimes) & Phase 6 LLVM Native Codegen.
 
 ---
 

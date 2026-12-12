@@ -158,6 +158,16 @@ pub fn interpret_main<'a>(
     main_sym: Symbol,
     output: &mut dyn Write,
 ) -> Result<Value, RuntimeError> {
+    interpret_function(program, resolution, interner, main_sym, output)
+}
+
+pub fn interpret_function<'a>(
+    program: &'a Program,
+    resolution: &'a ResolutionMap,
+    interner: &'a StringInterner,
+    fn_sym: Symbol,
+    output: &mut dyn Write,
+) -> Result<Value, RuntimeError> {
     let mut fn_map = HashMap::new();
     for item in &program.items {
         match item {
@@ -186,15 +196,15 @@ pub fn interpret_main<'a>(
         }
     }
 
-    let main_def = resolution
+    let fn_def = resolution
         .functions_by_name
-        .get(&main_sym)
+        .get(&fn_sym)
         .copied()
         .ok_or_else(|| RuntimeError {
-            message: "program has no `main` function".into(),
+            message: format!("function `{}` not found", interner.resolve(fn_sym)),
             span: Span::new(crate::source::FileId(0), 0, 0),
         })?;
-    let main_fn = fn_map[&main_def];
+    let target_fn = fn_map[&fn_def];
     let mut interp = Interpreter {
         functions: fn_map,
         resolution,
@@ -202,7 +212,7 @@ pub fn interpret_main<'a>(
         frames: Vec::new(),
         output,
     };
-    interp.call_function(main_fn, Vec::new(), main_fn.span)
+    interp.call_function(target_fn, Vec::new(), target_fn.span)
 }
 
 struct Interpreter<'a, 'w> {

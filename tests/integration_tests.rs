@@ -318,3 +318,29 @@ main() {
     assert!(err.contains("E0382"));
     assert!(err.contains("moved value"));
 }
+
+#[test]
+fn swan_new_creates_pure_swan_project_and_tests_pass() {
+    let dir = std::env::temp_dir().join("swan_new_test_ws");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let proj = swan::project::create_new_project("my_app", &dir).expect("create_new_project");
+    assert!(proj.join("swan.toml").is_file());
+    assert!(proj.join("src").join("main.swan").is_file());
+    assert!(proj.join("tests").join("basic_test.swan").is_file());
+    assert!(!proj.join("Cargo.toml").exists());
+
+    let manifest = swan::project::load_manifest(&proj).unwrap();
+    let mut out = Vec::new();
+    swan::driver::run_file(&proj.join(&manifest.entry), &mut out).expect("generated main.swan runs");
+    assert_eq!(String::from_utf8(out).unwrap(), "Hello from my_app!\n");
+
+    let test_files = swan::project::collect_test_files(&proj);
+    assert_eq!(test_files.len(), 1);
+    let results = swan::driver::run_test_file(&test_files[0]).expect("test file runs");
+    assert_eq!(results.len(), 1);
+    assert!(results[0].1.is_ok());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

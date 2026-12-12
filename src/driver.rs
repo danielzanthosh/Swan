@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::ast::{Item, Program};
 use crate::diagnostics::{Diagnostic, DiagnosticBag};
-use crate::interp::interpret_main;
+use crate::interp::{interpret_function, interpret_main};
 use crate::lexer::lex;
 use crate::mir::lower_program;
 use crate::ownership::check_ownership;
@@ -202,4 +202,58 @@ fn run_with_base(
     })?;
 
     Ok(())
+}
+
+/// Runs every `test_*()` function in `path`, returning `(test_name, Result<(), err_msg>)`.
+pub fn run_test_file(path: &Path) -> Result<Vec<(String, Result<(), String>)>, String> {
+    let source = fs::read_to_string(path)
+        .map_err(|e| format!("error: failed to read `{}`: {}\n", path.display(), e))?;
+    let file_name = path.display().to_string();
+    let base_dir = path.parent();
+
+    let mut sources = SourceMap::new();
+    let fid = sources.add_file(&file_name, &source);
+    let mut interner = StringInterner::new();
+    let mut diags = DiagnosticBag::new();
+
+    let tokens = lex(fid, &source, &mut interner, &mut diags);
+    let (mut program, mut next_id) = parse_with_id_start(&tokens, &mut interner, &mut diags, 0);
+    if let Some(dir) = base_dir {
+        let mut visiting = HashSet::new();
+        if let Ok(canon) = path.canonicalize() {
+            visiting.insert(canon);
+        }
+        load_imports(
+            &mut program,
+            dir,
+            &mut sources,
+            &mut interner,
+            &mut diags,
+            &mut visiting,
+            &mut next_id,
+        );
+    }
+    let resolution = resolve_program(&program, &mut interner, &mut diags);
+    let tc = typecheck_program(&program, &resolution, &interner, &mut diags);
+    if !diags.has_errors() {
+        let mir = lower_program(&program, &resolution);
+        check_ownership(&mir, &resolution, &tc, &interner, &mut diags);
+    }
+
+    if diags.has_errors() {
+        return Err(diags.render_all(&sources));
+    }
+
+    let mut results = Vec::new();
+    for func in program.functions() {
+        let name = interner.resolve(func.name).to_owned();
+        if name.starts_with("test_") && func.params.is_empty() {
+            let mut sink = Vec::new();
+            let res = interpret_function(&program, &resolution, &interner, func.name, &mut sink)
+                .map(|_| ())
+                .map_err(|err| Diagnostic::error("R0001", err.message, err.span).render(&sources));
+            results.push((name, res));
+        }
+    }
+    Ok(results)
 }

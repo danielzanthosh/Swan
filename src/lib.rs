@@ -8,6 +8,7 @@ pub mod lsp;
 pub mod mir;
 pub mod ownership;
 pub mod parser;
+pub mod project;
 pub mod resolve;
 pub mod source;
 pub mod typecheck;

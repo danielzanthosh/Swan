@@ -19,17 +19,30 @@
 
 ---
 
-## Quick Start
+## Quick Start (Swan CLI)
 
 ```bash
-# Run tests
+# Create a pure Swan project (swan.toml + src/main.swan + tests/basic_test.swan)
+swan new my_app
+cd my_app
+
+# Run, test, check, and format your Swan project
+swan run
+swan test
+swan check
+swan fmt
+
+# Or run a single file directly
+swan run examples/factorial.swan
+```
+
+### Building the Swan Compiler from Source
+
+*(Swan's compiler is implemented in Rust; Swan projects themselves contain zero Rust files.)*
+
+```bash
 cargo +stable-x86_64-pc-windows-gnu test
-
-# Build release binary
-cargo +stable-x86_64-pc-windows-gnu build --release
-
-# Run an example
-cargo +stable-x86_64-pc-windows-gnu run -- run examples/factorial.swan
+cargo +stable-x86_64-pc-windows-gnu install --path . --root "$LOCALAPPDATA\swan"
 ```
 
 ---

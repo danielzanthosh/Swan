@@ -6,6 +6,7 @@ use std::process;
 
 use swan::codegen::compile_file_to_executable;
 use swan::diagnostics::DiagnosticBag;
+use swan::diagnostics::color::{self, ColorMode};
 use swan::driver::{check_file, run_file};
 use swan::lexer::lex;
 use swan::mir::lower_program;
@@ -16,24 +17,37 @@ use swan::source::{SourceMap, StringInterner};
 use swan::typecheck::typecheck_program;
 
 fn print_help() {
-    println!("swanc 0.1.0 - The Swan compiler (interpreter-backed)");
+    let c = color::enabled_for_stdout();
+    println!(
+        "{}",
+        color::bold_cyan("swanc 0.1.0 - The Swan native compiler", c)
+    );
     println!();
-    println!("USAGE:");
+    println!("{}", color::bold_green("USAGE:", c));
     println!("    swanc [OPTIONS] <INPUT>");
     println!();
-    println!("OPTIONS:");
+    println!("{}", color::bold_green("OPTIONS:", c));
     println!("    -h, --help                  Print help information");
     println!("    -V, --version               Print version information");
     println!("    -v, --verbose               Use verbose output");
-    println!("    -o <FILENAME>               Write executable launcher script to <FILENAME>");
+    println!("    -o <FILENAME>               Write native binary to <FILENAME>");
     println!("        --out-dir <DIR>         Write output to <DIR>");
     println!(
-        "        --emit <TYPE>           Comma-separated: check, ast, mir, run (default: check)"
+        "        --emit <TYPE>           Comma-separated: bin, check, ast, mir, run (default: bin)"
     );
     println!("    -O                          Equivalent to --opt-level 2");
-    println!("        --opt-level <0|1|2|3>   Optimization level (accepted; interpreter mode)");
+    println!("        --opt-level <0|1|2|3>   Optimization level (0-1 debug, 2-3 release)");
     println!("        --color <auto|always|never>");
     println!("        --error-format <human|json>");
+}
+
+fn eprint_err_msg(msg: &str) {
+    let c = color::enabled_for_stderr();
+    if let Some(rest) = msg.strip_prefix("error:") {
+        eprint!("{}{}", color::bold_red("error:", c), rest);
+    } else {
+        eprint!("{}", msg);
+    }
 }
 
 fn main() {
@@ -72,13 +86,13 @@ fn main() {
             "--opt-level" => {
                 i += 1;
                 let Some(v) = args.get(i) else {
-                    eprintln!("error: `--opt-level` requires a value (0, 1, 2, or 3)");
+                    eprint_err_msg("error: `--opt-level` requires a value (0, 1, 2, or 3)\n");
                     process::exit(2);
                 };
                 match v.as_str() {
                     "0" | "1" | "2" | "3" => _opt_level = v.parse().unwrap_or(0),
                     other => {
-                        eprintln!("error: invalid optimization level `{}`", other);
+                        eprint_err_msg(&format!("error: invalid optimization level `{}`\n", other));
                         process::exit(2);
                     }
                 }
@@ -86,7 +100,7 @@ fn main() {
             "-o" => {
                 i += 1;
                 let Some(v) = args.get(i) else {
-                    eprintln!("error: `-o` requires an output path");
+                    eprint_err_msg("error: `-o` requires an output path\n");
                     process::exit(2);
                 };
                 out_file = Some(PathBuf::from(v));
@@ -94,7 +108,7 @@ fn main() {
             "--out-dir" => {
                 i += 1;
                 let Some(v) = args.get(i) else {
-                    eprintln!("error: `--out-dir` requires a directory path");
+                    eprint_err_msg("error: `--out-dir` requires a directory path\n");
                     process::exit(2);
                 };
                 out_dir = Some(PathBuf::from(v));
@@ -102,7 +116,9 @@ fn main() {
             "--emit" => {
                 i += 1;
                 let Some(v) = args.get(i) else {
-                    eprintln!("error: `--emit` requires a value (check, ast, mir, run)");
+                    eprint_err_msg(
+                        "error: `--emit` requires a value (bin, check, ast, mir, run)\n",
+                    );
                     process::exit(2);
                 };
                 for part in v.split(',') {
@@ -112,26 +128,38 @@ fn main() {
             "--color" => {
                 i += 1;
                 let Some(v) = args.get(i) else {
-                    eprintln!("error: `--color` requires auto, always, or never");
+                    eprint_err_msg("error: `--color` requires auto, always, or never\n");
                     process::exit(2);
                 };
+                match v.as_str() {
+                    "auto" => color::set_color_mode(ColorMode::Auto),
+                    "always" => color::set_color_mode(ColorMode::Always),
+                    "never" => color::set_color_mode(ColorMode::Never),
+                    other => {
+                        eprint_err_msg(&format!(
+                            "error: invalid color mode `{}` (expected auto, always, or never)\n",
+                            other
+                        ));
+                        process::exit(2);
+                    }
+                }
                 _color = v.clone();
             }
             "--error-format" => {
                 i += 1;
                 let Some(v) = args.get(i) else {
-                    eprintln!("error: `--error-format` requires human or json");
+                    eprint_err_msg("error: `--error-format` requires human or json\n");
                     process::exit(2);
                 };
                 error_format = v.clone();
             }
             flag if flag.starts_with('-') => {
-                eprintln!("error: unknown option `{}`", flag);
+                eprint_err_msg(&format!("error: unknown option `{}`\n", flag));
                 process::exit(2);
             }
             path => {
                 if input.is_some() {
-                    eprintln!("error: multiple input files are not supported");
+                    eprint_err_msg("error: multiple input files are not supported\n");
                     process::exit(2);
                 }
                 input = Some(PathBuf::from(path));
@@ -141,7 +169,7 @@ fn main() {
     }
 
     let Some(input_path) = input else {
-        eprintln!("error: no input filename given");
+        eprint_err_msg("error: no input filename given\n");
         process::exit(2);
     };
 
@@ -150,16 +178,21 @@ fn main() {
     }
 
     if verbose {
-        eprintln!("swanc: compiling `{}`", input_path.display());
+        eprintln!(
+            "{} compiling `{}`",
+            color::bold_cyan("swanc:", color::enabled_for_stderr()),
+            input_path.display()
+        );
     }
 
     if error_format == "json" {
+        color::set_color_mode(ColorMode::Never);
         if let Err(msg) = check_file(&input_path) {
             println!("{{\"status\":\"error\",\"message\":{:?}}}", msg);
             process::exit(1);
         }
     } else if let Err(msg) = check_file(&input_path) {
-        eprint!("{}", msg);
+        eprint_err_msg(&msg);
         process::exit(1);
     }
 
@@ -171,7 +204,7 @@ fn main() {
             "run" => {
                 let mut stdout = io::stdout().lock();
                 if let Err(e) = run_file(&input_path, &mut stdout) {
-                    eprint!("{}", e);
+                    eprint_err_msg(&e);
                     process::exit(1);
                 }
             }
@@ -193,15 +226,19 @@ fn main() {
                 if let Err(e) =
                     compile_file_to_executable(&input_path, &target_path, _opt_level >= 2)
                 {
-                    eprint!("{}", e);
+                    eprint_err_msg(&e);
                     process::exit(1);
                 }
                 if verbose {
-                    eprintln!("swanc: wrote native binary `{}`", target_path.display());
+                    eprintln!(
+                        "{} wrote native binary `{}`",
+                        color::bold_green("swanc:", color::enabled_for_stderr()),
+                        target_path.display()
+                    );
                 }
             }
             other => {
-                eprintln!("error: unknown emit type `{}`", other);
+                eprint_err_msg(&format!("error: unknown emit type `{}`\n", other));
                 process::exit(2);
             }
         }

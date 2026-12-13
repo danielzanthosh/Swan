@@ -7,6 +7,7 @@ use std::process;
 use swan::ast::Item;
 use swan::codegen::compile_file_to_executable;
 use swan::diagnostics::DiagnosticBag;
+use swan::diagnostics::color::{self, ColorMode};
 use swan::driver::{check_file, run_file, run_test_file};
 use swan::fmt::format_source;
 use swan::lexer::lex;
@@ -18,12 +19,16 @@ use swan::project::{
 use swan::source::{SourceMap, StringInterner};
 
 fn print_usage() {
-    println!("Swan 0.1.0 - The Swan package manager and build tool");
+    let c = color::enabled_for_stdout();
+    println!(
+        "{}",
+        color::bold_cyan("Swan 0.1.0 - The Swan package manager and build tool", c)
+    );
     println!();
-    println!("USAGE:");
+    println!("{}", color::bold_green("USAGE:", c));
     println!("    swan <COMMAND> [OPTIONS]");
     println!();
-    println!("COMMANDS:");
+    println!("{}", color::bold_green("COMMANDS:", c));
     println!("    new <name>       Create a new Swan project");
     println!("    init             Initialize a Swan project in the current directory");
     println!(
@@ -37,9 +42,24 @@ fn print_usage() {
     println!("    clean            Remove the build/ directory");
     println!("    lsp              Start the Swan Language Server over stdio");
     println!();
-    println!("OPTIONS:");
-    println!("    -h, --help       Print help information");
-    println!("    -V, --version    Print version information");
+    println!("{}", color::bold_green("OPTIONS:", c));
+    println!("    -h, --help                Print help information");
+    println!("    -V, --version             Print version information");
+    println!("        --color <auto|always|never>");
+}
+
+fn eprint_err_msg(msg: &str) {
+    let c = color::enabled_for_stderr();
+    if let Some(rest) = msg.strip_prefix("error:") {
+        eprint!("{}{}", color::bold_red("error:", c), rest);
+    } else {
+        eprint!("{}", msg);
+    }
+}
+
+fn status_stdout(verb: &str, rest: &str) {
+    let c = color::enabled_for_stdout();
+    println!("{} {}", color::bold_green(verb, c), rest);
 }
 
 fn resolve_project_root(manifest_path: Option<&str>) -> Result<PathBuf, String> {
@@ -156,9 +176,27 @@ fn main() {
             "--manifest-path" => {
                 manifest_path = Some(parse_flag_value(rest, &mut i, "--manifest-path"));
             }
+            "--color" => {
+                let v = parse_flag_value(rest, &mut i, "--color");
+                match v.as_str() {
+                    "auto" => color::set_color_mode(ColorMode::Auto),
+                    "always" => color::set_color_mode(ColorMode::Always),
+                    "never" => color::set_color_mode(ColorMode::Never),
+                    _ => {
+                        eprint_err_msg(&format!(
+                            "error: invalid color mode `{}` (expected auto, always, or never)\n",
+                            v
+                        ));
+                        process::exit(2);
+                    }
+                }
+            }
             "--" => break,
             flag if flag.starts_with('-') => {
-                eprintln!("error: unknown flag `{}` for `swan {}`", flag, cmd);
+                eprint_err_msg(&format!(
+                    "error: unknown flag `{}` for `swan {}`\n",
+                    flag, cmd
+                ));
                 process::exit(2);
             }
             val => positional.push(val.to_owned()),
@@ -175,20 +213,23 @@ fn main() {
         }
         "new" => {
             let Some(name) = positional.first() else {
-                eprintln!("error: `swan new` requires a project name");
+                eprint_err_msg("error: `swan new` requires a project name\n");
                 process::exit(2);
             };
             let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             match create_new_project(name, &cwd) {
                 Ok(root) => {
-                    println!("     Created Swan project `{}` at {}", name, root.display());
+                    status_stdout(
+                        "     Created",
+                        &format!("Swan project `{}` at {}", name, root.display()),
+                    );
                     println!("Next steps:");
                     println!("  cd {}", name);
                     println!("  swan run");
                     println!("  swan test");
                 }
                 Err(e) => {
-                    eprint!("{}", e);
+                    eprint_err_msg(&e);
                     process::exit(1);
                 }
             }
@@ -196,10 +237,13 @@ fn main() {
         "init" => {
             let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             if let Err(e) = init_existing_project(&cwd, positional.first().map(String::as_str)) {
-                eprint!("{}", e);
+                eprint_err_msg(&e);
                 process::exit(1);
             }
-            println!("     Initialized Swan project in {}", cwd.display());
+            status_stdout(
+                " Initialized",
+                &format!("Swan project in {}", cwd.display()),
+            );
         }
         "check" => {
             let path = match resolve_entry_file(
@@ -208,30 +252,37 @@ fn main() {
             ) {
                 Ok(p) => p,
                 Err(e) => {
-                    eprint!("{}", e);
+                    eprint_err_msg(&e);
                     process::exit(1);
                 }
             };
             if verbose {
-                eprintln!("    Checking {}", path.display());
+                eprintln!(
+                    "{} {}",
+                    color::bold_cyan("    Checking", color::enabled_for_stderr()),
+                    path.display()
+                );
             }
             if let Err(e) = check_file(&path) {
-                eprint!("{}", e);
+                eprint_err_msg(&e);
                 process::exit(1);
+            }
+            if verbose {
+                status_stdout("    Finished", &format!("check `{}`", path.display()));
             }
         }
         "build" => {
             let root = match resolve_project_root(manifest_path.as_deref()) {
                 Ok(r) => r,
                 Err(e) => {
-                    eprint!("{}", e);
+                    eprint_err_msg(&e);
                     process::exit(1);
                 }
             };
             let manifest = match load_manifest(&root) {
                 Ok(m) => m,
                 Err(e) => {
-                    eprint!("{}", e);
+                    eprint_err_msg(&e);
                     process::exit(1);
                 }
             };
@@ -243,20 +294,22 @@ fn main() {
             } else {
                 out_dir.join(&manifest.name)
             };
-            println!(
-                "   Compiling {} v{} ({})",
-                manifest.name,
-                manifest.version,
-                root.display()
+            status_stdout(
+                "   Compiling",
+                &format!(
+                    "{} v{} ({})",
+                    manifest.name,
+                    manifest.version,
+                    root.display()
+                ),
             );
             if let Err(e) = compile_file_to_executable(&entry, &out_bin, release) {
-                eprint!("{}", e);
+                eprint_err_msg(&e);
                 process::exit(1);
             }
-            println!(
-                "    Finished `{}` profile [native] -> {}",
-                profile,
-                out_bin.display()
+            status_stdout(
+                "    Finished",
+                &format!("`{}` profile [native] -> {}", profile, out_bin.display()),
             );
         }
         "run" => {
@@ -266,13 +319,13 @@ fn main() {
             ) {
                 Ok(p) => p,
                 Err(e) => {
-                    eprint!("{}", e);
+                    eprint_err_msg(&e);
                     process::exit(1);
                 }
             };
             let mut stdout = io::stdout().lock();
             if let Err(e) = run_file(&path, &mut stdout) {
-                eprint!("{}", e);
+                eprint_err_msg(&e);
                 process::exit(1);
             }
         }
@@ -283,7 +336,7 @@ fn main() {
                     Ok(true) => {}
                     Ok(false) => unformatted.push(PathBuf::from(p)),
                     Err(e) => {
-                        eprint!("{}", e);
+                        eprint_err_msg(&e);
                         process::exit(1);
                     }
                 }
@@ -297,15 +350,16 @@ fn main() {
                         Ok(true) => {}
                         Ok(false) => unformatted.push(f),
                         Err(e) => {
-                            eprint!("{}", e);
+                            eprint_err_msg(&e);
                             process::exit(1);
                         }
                     }
                 }
             }
             if !unformatted.is_empty() {
+                let c = color::enabled_for_stderr();
                 for f in unformatted {
-                    eprintln!("Diff in {}", f.display());
+                    eprintln!("{} {}", color::bold_yellow("Diff in", c), f.display());
                 }
                 process::exit(1);
             }
@@ -314,7 +368,7 @@ fn main() {
             let root = match resolve_project_root(manifest_path.as_deref()) {
                 Ok(r) => r,
                 Err(e) => {
-                    eprint!("{}", e);
+                    eprint_err_msg(&e);
                     process::exit(1);
                 }
             };
@@ -322,29 +376,37 @@ fn main() {
             if build_dir.exists()
                 && let Err(e) = fs::remove_dir_all(&build_dir)
             {
-                eprintln!("error: failed to remove `{}`: {}", build_dir.display(), e);
+                eprint_err_msg(&format!(
+                    "error: failed to remove `{}`: {}\n",
+                    build_dir.display(),
+                    e
+                ));
                 process::exit(1);
             }
-            println!("     Removed {}", build_dir.display());
+            status_stdout("     Removed", &build_dir.display().to_string());
         }
         "doc" => {
             let root = match resolve_project_root(manifest_path.as_deref()) {
                 Ok(r) => r,
                 Err(e) => {
-                    eprint!("{}", e);
+                    eprint_err_msg(&e);
                     process::exit(1);
                 }
             };
             let manifest = match load_manifest(&root) {
                 Ok(m) => m,
                 Err(e) => {
-                    eprint!("{}", e);
+                    eprint_err_msg(&e);
                     process::exit(1);
                 }
             };
             let doc_dir = root.join("build").join("doc");
             if let Err(e) = fs::create_dir_all(&doc_dir) {
-                eprintln!("error: failed to create `{}`: {}", doc_dir.display(), e);
+                eprint_err_msg(&format!(
+                    "error: failed to create `{}`: {}\n",
+                    doc_dir.display(),
+                    e
+                ));
                 process::exit(1);
             }
             let mut files = Vec::new();
@@ -378,10 +440,14 @@ fn main() {
             }
             let out_doc = doc_dir.join("index.md");
             if let Err(e) = fs::write(&out_doc, md) {
-                eprintln!("error: failed to write `{}`: {}", out_doc.display(), e);
+                eprint_err_msg(&format!(
+                    "error: failed to write `{}`: {}\n",
+                    out_doc.display(),
+                    e
+                ));
                 process::exit(1);
             }
-            println!("   Generated {}", out_doc.display());
+            status_stdout("   Generated", &out_doc.display().to_string());
         }
         "test" => {
             let arg = positional.first().map(String::as_str);
@@ -404,6 +470,8 @@ fn main() {
             let mut passed = 0usize;
             let mut failed = 0usize;
             let mut discovery_errors = 0usize;
+            let co = color::enabled_for_stdout();
+            let ce = color::enabled_for_stderr();
             for file in files {
                 match run_test_file(&file) {
                     Ok(results) => {
@@ -415,29 +483,53 @@ fn main() {
                             }
                             match res {
                                 Ok(()) => {
-                                    println!("  PASS  {}::{}", file.display(), name);
+                                    println!(
+                                        "  {}  {}::{}",
+                                        color::bold_green("PASS", co),
+                                        file.display(),
+                                        name
+                                    );
                                     passed += 1;
                                 }
                                 Err(err) => {
-                                    eprintln!("  FAIL  {}::{}\n{}", file.display(), name, err);
+                                    eprintln!(
+                                        "  {}  {}::{}\n{}",
+                                        color::bold_red("FAIL", ce),
+                                        file.display(),
+                                        name,
+                                        err
+                                    );
                                     failed += 1;
                                 }
                             }
                         }
                     }
                     Err(err) => {
-                        eprintln!("  DISCOVERY ERROR {}\n{}", file.display(), err);
+                        eprintln!(
+                            "  {} {}\n{}",
+                            color::bold_red("DISCOVERY ERROR", ce),
+                            file.display(),
+                            err
+                        );
                         discovery_errors += 1;
                     }
                 }
             }
-            println!(
-                "\nSwan test summary: {} passed, {} failed, {} discovery error(s)",
-                passed, failed, discovery_errors
-            );
+            let p_str = color::bold_green(&format!("{} passed", passed), co);
+            let f_str = if failed > 0 {
+                color::bold_red(&format!("{} failed", failed), co)
+            } else {
+                format!("{} failed", failed)
+            };
+            let d_str = if discovery_errors > 0 {
+                color::bold_red(&format!("{} discovery error(s)", discovery_errors), co)
+            } else {
+                format!("{} discovery error(s)", discovery_errors)
+            };
+            println!("\nSwan test summary: {}, {}, {}", p_str, f_str, d_str);
             if discovery_errors > 0 || failed > 0 || passed == 0 {
                 if passed == 0 && failed == 0 && discovery_errors == 0 {
-                    eprintln!("error: no tests discovered");
+                    eprint_err_msg("error: no tests discovered\n");
                 }
                 process::exit(1);
             }

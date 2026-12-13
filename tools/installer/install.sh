@@ -45,44 +45,80 @@ echo "  Swan Programming Language Installer (v0.1.0)"
 echo "  Write at the level you think. Control at the level you need."
 echo ""
 
-if ! command -v cargo >/dev/null 2>&1; then
-    echo "error: Rust/Cargo is required to build Swan from source." >&2
-    echo "Install Rust from https://rustup.rs/ and re-run this installer." >&2
-    exit 1
-fi
-
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT=""
 TMP_CLONE=""
+TMP_DL=""
+INSTALLED_PREBUILT=0
 
 if [ -f "$SCRIPT_DIR/../../Cargo.toml" ] && [ -f "$SCRIPT_DIR/../../src/bin/swanc.rs" ]; then
     REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)"
 elif [ -f "./Cargo.toml" ] && [ -f "./src/bin/swanc.rs" ]; then
     REPO_ROOT="$(pwd)"
-else
-    if ! command -v git >/dev/null 2>&1; then
-        echo "error: git is required when running outside a local Swan checkout." >&2
+fi
+
+BIN_DIR="$PREFIX/bin"
+mkdir -p "$BIN_DIR"
+
+if [ -z "$REPO_ROOT" ] && command -v curl >/dev/null 2>&1; then
+    OS_NAME="$(uname -s)"
+    ARCH_NAME="$(uname -m)"
+    ARCHIVE=""
+    case "$OS_NAME:$ARCH_NAME" in
+        Linux:x86_64) ARCHIVE="swan-linux-x86_64.tar.gz" ;;
+        Darwin:arm64) ARCHIVE="swan-macos-arm64.tar.gz" ;;
+        Darwin:x86_64) ARCHIVE="swan-macos-x86_64.tar.gz" ;;
+    esac
+    if [ -n "$ARCHIVE" ]; then
+        TMP_DL="$(mktemp -d)"
+        URL="https://github.com/danielzanthosh/Swan/releases/latest/download/$ARCHIVE"
+        echo "==> Downloading prebuilt Swan release ($ARCHIVE)..."
+        if curl -fsSL "$URL" -o "$TMP_DL/$ARCHIVE"; then
+            tar -xzf "$TMP_DL/$ARCHIVE" -C "$TMP_DL"
+            cp "$TMP_DL/swan/bin/swan" "$BIN_DIR/swan"
+            cp "$TMP_DL/swan/bin/swanc" "$BIN_DIR/swanc"
+            chmod +x "$BIN_DIR/swan" "$BIN_DIR/swanc"
+            INSTALLED_PREBUILT=1
+            echo "  [ok] Downloaded prebuilt swan and swanc"
+        else
+            echo "  [!]  Prebuilt release not available yet; falling back to building from source."
+        fi
+    fi
+fi
+
+if [ "$INSTALLED_PREBUILT" -eq 0 ]; then
+    if ! command -v cargo >/dev/null 2>&1; then
+        echo "error: Rust/Cargo is required to build Swan from source." >&2
+        echo "Install Rust from https://rustup.rs/ and re-run this installer." >&2
         exit 1
     fi
-    TMP_CLONE="$(mktemp -d)"
-    echo "==> Cloning Swan repository..."
-    git clone --depth 1 https://github.com/danielzanthosh/Swan.git "$TMP_CLONE" >/dev/null
-    REPO_ROOT="$TMP_CLONE"
+    if [ -z "$REPO_ROOT" ]; then
+        if ! command -v git >/dev/null 2>&1; then
+            echo "error: git is required when running outside a local Swan checkout." >&2
+            exit 1
+        fi
+        TMP_CLONE="$(mktemp -d)"
+        echo "==> Cloning Swan repository..."
+        git clone --depth 1 https://github.com/danielzanthosh/Swan.git "$TMP_CLONE" >/dev/null
+        REPO_ROOT="$TMP_CLONE"
+    fi
 fi
 
 cleanup() {
     if [ -n "$TMP_CLONE" ] && [ -d "$TMP_CLONE" ]; then
         rm -rf "$TMP_CLONE"
     fi
+    if [ -n "$TMP_DL" ] && [ -d "$TMP_DL" ]; then
+        rm -rf "$TMP_DL"
+    fi
 }
 trap cleanup EXIT
 
-BIN_DIR="$PREFIX/bin"
-mkdir -p "$BIN_DIR"
-
-echo "==> Building and installing swan and swanc to $BIN_DIR..."
-cargo install --path "$REPO_ROOT" --root "$PREFIX" --force
-echo "  [ok] Installed swan and swanc"
+if [ "$INSTALLED_PREBUILT" -eq 0 ]; then
+    echo "==> Building and installing swan and swanc to $BIN_DIR..."
+    cargo install --path "$REPO_ROOT" --root "$PREFIX" --force
+    echo "  [ok] Installed swan and swanc"
+fi
 
 if [ "$NO_PATH" -eq 0 ]; then
     PATH_LINE="export PATH=\"$BIN_DIR:\$PATH\""

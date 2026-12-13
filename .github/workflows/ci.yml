@@ -47,3 +47,9 @@ jobs:
           .\tools\installer\install.ps1 -Prefix "$env:RUNNER_TEMP\swan_inst" -NoPath -NoEditors
           & "$env:RUNNER_TEMP\swan_inst\bin\swan.exe" --version
           & "$env:RUNNER_TEMP\swan_inst\bin\swanc.exe" --version
+      - name: Upload downloadable CI build artifact
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: swan-ci-${{ matrix.os }}
+          path: ${{ runner.temp }}/swan_inst/bin/*

@@ -575,7 +575,10 @@ impl<'a> CGen<'a> {
              #ifdef _WIN32\n\
                  Sleep((DWORD)ms);\n\
              #else\n\
-                 usleep((useconds_t)(ms * 1000LL));\n\
+                 struct timespec req;\n\
+                 req.tv_sec = (time_t)(ms / 1000LL);\n\
+                 req.tv_nsec = (long)((ms % 1000LL) * 1000000LL);\n\
+                 while (nanosleep(&req, &req) == -1 && errno == EINTR) {}\n\
              #endif\n\
              }\n\
              typedef struct { int64_t (*fn)(void*); void* env; int64_t result;\n\

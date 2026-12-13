@@ -1427,6 +1427,86 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                     }),
                 }
             }
+            ("io", "input") => match &args[0] {
+                Value::String(prompt) => {
+                    write!(self.output, "{}", prompt).map_err(|e| RuntimeError {
+                        message: format!("I/O error in std.io.input: {}", e),
+                        span,
+                    })?;
+                    self.output.flush().map_err(|e| RuntimeError {
+                        message: format!("I/O error in std.io.input: {}", e),
+                        span,
+                    })?;
+                    let mut line = String::new();
+                    std::io::stdin()
+                        .read_line(&mut line)
+                        .map_err(|e| RuntimeError {
+                            message: format!("I/O error in std.io.input: {}", e),
+                            span,
+                        })?;
+                    while line.ends_with('\n') || line.ends_with('\r') {
+                        line.pop();
+                    }
+                    Ok(Value::String(line))
+                }
+                _ => unreachable!(),
+            },
+            ("io", "input_int") => match &args[0] {
+                Value::String(prompt) => loop {
+                    write!(self.output, "{}", prompt).map_err(|e| RuntimeError {
+                        message: format!("I/O error in std.io.input_int: {}", e),
+                        span,
+                    })?;
+                    self.output.flush().map_err(|e| RuntimeError {
+                        message: format!("I/O error in std.io.input_int: {}", e),
+                        span,
+                    })?;
+                    let mut line = String::new();
+                    let nbytes =
+                        std::io::stdin()
+                            .read_line(&mut line)
+                            .map_err(|e| RuntimeError {
+                                message: format!("I/O error in std.io.input_int: {}", e),
+                                span,
+                            })?;
+                    if nbytes == 0 {
+                        return Ok(Value::Int(0));
+                    }
+                    if let Ok(n) = line.trim().parse::<i64>() {
+                        return Ok(Value::Int(n));
+                    }
+                    let _ = writeln!(self.output, "Please enter a valid integer.");
+                },
+                _ => unreachable!(),
+            },
+            ("io", "input_float") => match &args[0] {
+                Value::String(prompt) => loop {
+                    write!(self.output, "{}", prompt).map_err(|e| RuntimeError {
+                        message: format!("I/O error in std.io.input_float: {}", e),
+                        span,
+                    })?;
+                    self.output.flush().map_err(|e| RuntimeError {
+                        message: format!("I/O error in std.io.input_float: {}", e),
+                        span,
+                    })?;
+                    let mut line = String::new();
+                    let nbytes =
+                        std::io::stdin()
+                            .read_line(&mut line)
+                            .map_err(|e| RuntimeError {
+                                message: format!("I/O error in std.io.input_float: {}", e),
+                                span,
+                            })?;
+                    if nbytes == 0 {
+                        return Ok(Value::Float(0.0));
+                    }
+                    if let Ok(f) = line.trim().parse::<f64>() {
+                        return Ok(Value::Float(f));
+                    }
+                    let _ = writeln!(self.output, "Please enter a valid number.");
+                },
+                _ => unreachable!(),
+            },
             ("io", "eprint") => match &args[0] {
                 Value::String(s) => {
                     eprintln!("{}", s);

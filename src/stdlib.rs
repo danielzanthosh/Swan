@@ -204,6 +204,24 @@ const IO_FNS: &[StdFnSig] = &[
         params: &[],
         ret: StdType::OptionFloat,
     },
+    StdFnSig {
+        module: "io",
+        name: "input",
+        params: &[StdType::String],
+        ret: StdType::String,
+    },
+    StdFnSig {
+        module: "io",
+        name: "input_int",
+        params: &[StdType::String],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "io",
+        name: "input_float",
+        params: &[StdType::String],
+        ret: StdType::Float,
+    },
 ];
 
 const FS_FNS: &[StdFnSig] = &[

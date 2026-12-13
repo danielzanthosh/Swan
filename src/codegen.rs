@@ -951,6 +951,27 @@ impl<'a> CGen<'a> {
              }\n\
              static inline swan_unit_t swan_std_io_eprint(const char* s) { fprintf(stderr, \"%s\\n\", s); return SWAN_UNIT; }\n\
              static inline swan_unit_t swan_std_io_write(const char* s) { fputs(s, stdout); fflush(stdout); return SWAN_UNIT; }\n\
+             static inline const char* swan_std_io_input(const char* p) { fputs(p, stdout); fflush(stdout); return swan_std_io_read_line(); }\n\
+             static inline int64_t swan_std_io_input_int(const char* p) {\n\
+                 for (;;) {\n\
+                     fputs(p, stdout); fflush(stdout);\n\
+                     const char* ln = swan_std_io_read_line();\n\
+                     if (feof(stdin) && ln[0] == '\\0') return 0;\n\
+                     int64_t v = 0;\n\
+                     if (swan_try_parse_int(ln, &v)) return v;\n\
+                     puts(\"Please enter a valid integer.\");\n\
+                 }\n\
+             }\n\
+             static inline double swan_std_io_input_float(const char* p) {\n\
+                 for (;;) {\n\
+                     fputs(p, stdout); fflush(stdout);\n\
+                     const char* ln = swan_std_io_read_line();\n\
+                     if (feof(stdin) && ln[0] == '\\0') return 0.0;\n\
+                     double v = 0.0;\n\
+                     if (swan_try_parse_float(ln, &v)) return v;\n\
+                     puts(\"Please enter a valid number.\");\n\
+                 }\n\
+             }\n\
              static inline bool swan_std_fs_exists(const char* p) { FILE* f = fopen(p, \"rb\"); if (f) { fclose(f); return true; } return false; }\n\n",
         );
 
@@ -2694,6 +2715,9 @@ impl<'a> CGen<'a> {
             }
             ("io", "eprint") => Ok(format!("swan_std_io_eprint({})", c_args[0])),
             ("io", "write") => Ok(format!("swan_std_io_write({})", c_args[0])),
+            ("io", "input") => Ok(format!("swan_std_io_input({})", c_args[0])),
+            ("io", "input_int") => Ok(format!("swan_std_io_input_int({})", c_args[0])),
+            ("io", "input_float") => Ok(format!("swan_std_io_input_float({})", c_args[0])),
             ("time", "now_ms") => Ok("swan_std_time_now_ms()".to_owned()),
             ("time", "sleep_ms") => {
                 let _ = writeln!(out, "{}swan_std_time_sleep_ms({});", ind, c_args[0]);

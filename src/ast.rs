@@ -251,6 +251,10 @@ pub enum ExprKind {
         op: UnaryOp,
         expr: Box<Expr>,
     },
+    Cast {
+        expr: Box<Expr>,
+        ty: TypeExpr,
+    },
     Try(Box<Expr>),
     Binary {
         op: BinaryOp,

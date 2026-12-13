@@ -220,6 +220,20 @@ impl<'a> TypeChecker<'a> {
             StdType::String => self.types.string,
             StdType::Unit => self.types.unit,
             StdType::ArrayString => self.types.alloc(Type::Array(self.types.string)),
+            StdType::OptionInt => {
+                let base = self.resolution.option_def.expect("prelude Option");
+                self.types.alloc(Type::Applied {
+                    base,
+                    args: vec![self.types.int],
+                })
+            }
+            StdType::OptionFloat => {
+                let base = self.resolution.option_def.expect("prelude Option");
+                self.types.alloc(Type::Applied {
+                    base,
+                    args: vec![self.types.float],
+                })
+            }
             StdType::OptionString => {
                 let base = self.resolution.option_def.expect("prelude Option");
                 self.types.alloc(Type::Applied {
@@ -925,6 +939,44 @@ impl<'a> TypeChecker<'a> {
                         }
                     }
                 }
+            }
+            ExprKind::Cast { expr: inner, ty } => {
+                let src_ty = self.check_expr(inner);
+                let dst_ty = self.resolve_type_expr(ty);
+                if src_ty == self.types.error || dst_ty == self.types.error {
+                    return self.types.error;
+                }
+                let ok = src_ty == dst_ty
+                    || matches!(
+                        (self.types.get(src_ty), self.types.get(dst_ty)),
+                        (Type::Int, Type::Float)
+                            | (Type::Float, Type::Int)
+                            | (Type::Int, Type::Char)
+                            | (Type::Char, Type::Int)
+                            | (Type::Bool, Type::Int)
+                    );
+                if !ok {
+                    let mut diag = Diagnostic::error(
+                        "E0308",
+                        format!(
+                            "cannot cast `{}` as `{}`",
+                            self.fmt_ty(src_ty),
+                            self.fmt_ty(dst_ty)
+                        ),
+                        expr.span,
+                    );
+                    if src_ty == self.types.string && dst_ty == self.types.int {
+                        diag = diag
+                            .with_help("use `.parse_int()` to parse a String into `Option<Int>`");
+                    } else if src_ty == self.types.string && dst_ty == self.types.float {
+                        diag = diag.with_help(
+                            "use `.parse_float()` to parse a String into `Option<Float>`",
+                        );
+                    }
+                    self.diags.push(diag);
+                    return self.types.error;
+                }
+                dst_ty
             }
             ExprKind::Try(inner) => self.check_try(inner, expr.span),
             ExprKind::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, expr.span),
@@ -1803,6 +1855,104 @@ impl<'a> TypeChecker<'a> {
                             ));
                         }
                         return self.types.int;
+                    }
+                    (Type::Array(_), "is_empty") | (Type::String, "is_empty") => {
+                        if !arg_tys.is_empty() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`is_empty` expects 0 arguments, found {}", arg_tys.len()),
+                                span,
+                            ));
+                        }
+                        return self.types.bool;
+                    }
+                    (Type::Array(elem), "pop") => {
+                        if !arg_tys.is_empty() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`pop` expects 0 arguments, found {}", arg_tys.len()),
+                                span,
+                            ));
+                        }
+                        let base = self.resolution.option_def.expect("prelude Option");
+                        return self.types.alloc(Type::Applied {
+                            base,
+                            args: vec![elem],
+                        });
+                    }
+                    (Type::Int, "to_float") => {
+                        if !arg_tys.is_empty() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`to_float` expects 0 arguments, found {}", arg_tys.len()),
+                                span,
+                            ));
+                        }
+                        return self.types.float;
+                    }
+                    (Type::Float | Type::Bool | Type::Char, "to_int") => {
+                        if !arg_tys.is_empty() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`to_int` expects 0 arguments, found {}", arg_tys.len()),
+                                span,
+                            ));
+                        }
+                        return self.types.int;
+                    }
+                    (
+                        Type::Int | Type::Float | Type::Bool | Type::Char | Type::String,
+                        "to_string",
+                    ) => {
+                        if !arg_tys.is_empty() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`to_string` expects 0 arguments, found {}", arg_tys.len()),
+                                span,
+                            ));
+                        }
+                        return self.types.string;
+                    }
+                    (Type::String, "parse_int") => {
+                        if !arg_tys.is_empty() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`parse_int` expects 0 arguments, found {}", arg_tys.len()),
+                                span,
+                            ));
+                        }
+                        let base = self.resolution.option_def.expect("prelude Option");
+                        return self.types.alloc(Type::Applied {
+                            base,
+                            args: vec![self.types.int],
+                        });
+                    }
+                    (Type::String, "parse_float") => {
+                        if !arg_tys.is_empty() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "`parse_float` expects 0 arguments, found {}",
+                                    arg_tys.len()
+                                ),
+                                span,
+                            ));
+                        }
+                        let base = self.resolution.option_def.expect("prelude Option");
+                        return self.types.alloc(Type::Applied {
+                            base,
+                            args: vec![self.types.float],
+                        });
+                    }
+                    (Type::String, "chars") => {
+                        if !arg_tys.is_empty() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`chars` expects 0 arguments, found {}", arg_tys.len()),
+                                span,
+                            ));
+                        }
+                        return self.types.alloc(Type::Array(self.types.char));
                     }
                     (Type::Array(elem), "push") => {
                         if arg_tys.len() != 1 {

@@ -943,7 +943,9 @@ fn find_in_stmt(stmt: &Stmt, offset: u32) -> Option<AstHit<'_>> {
 
 fn find_in_expr(expr: &Expr, offset: u32) -> Option<AstHit<'_>> {
     match &expr.kind {
-        ExprKind::Unary { expr: inner, .. } if span_contains(inner.span, offset) => {
+        ExprKind::Unary { expr: inner, .. } | ExprKind::Cast { expr: inner, .. }
+            if span_contains(inner.span, offset) =>
+        {
             find_in_expr(inner, offset)
         }
         ExprKind::Binary { lhs, rhs, .. } => {
@@ -1588,6 +1590,10 @@ fn collect_expr_tokens(
         }
         ExprKind::Unary { expr: inner, .. } | ExprKind::Try(inner) => {
             collect_expr_tokens(inner, false, doc, file, out);
+        }
+        ExprKind::Cast { expr: inner, ty } => {
+            collect_expr_tokens(inner, false, doc, file, out);
+            push_type_tokens(ty, doc, file, out);
         }
         ExprKind::Binary { lhs, rhs, .. } | ExprKind::Pipe { lhs, rhs } => {
             collect_expr_tokens(lhs, false, doc, file, out);

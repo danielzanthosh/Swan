@@ -527,6 +527,11 @@ impl<'a> Formatter<'a> {
                 }
                 self.format_expr(inner, 9);
             }
+            ExprKind::Cast { expr: inner, ty } => {
+                self.format_expr(inner, 8);
+                self.out.push_str(" as ");
+                self.format_type_expr(ty);
+            }
             ExprKind::Try(inner) => {
                 self.format_expr(inner, 10);
                 self.out.push('?');
@@ -830,6 +835,7 @@ fn expr_prec(expr: &Expr) -> u8 {
         ExprKind::Pipe { .. } => 1,
         ExprKind::Binary { op, .. } => bin_prec(*op),
         ExprKind::Unary { .. } => 9,
+        ExprKind::Cast { .. } => 8,
         _ => 10,
     }
 }

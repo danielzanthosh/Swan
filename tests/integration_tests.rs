@@ -993,3 +993,94 @@ main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn conversions_parsing_and_math_extras_work_in_both_interp_and_native() {
+    let dir = std::env::temp_dir().join("swan_conv_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let swan_src = dir.join("main.swan");
+    std::fs::write(
+        &swan_src,
+        r#"
+import std.math
+
+main() {
+    a := 7 as Float
+    b := 3.9 as Int
+    c := 'A' as Int
+    d := 66 as Char
+    e := true as Int
+    print(a)
+    print(b)
+    print(c)
+    print(d)
+    print(e)
+
+    print(42.to_float())
+    print(2.75.to_int())
+    print(false.to_int())
+    print(99.to_string())
+    print(true.to_string())
+
+    match "  -123 ".parse_int() {
+        Some(n) => print(n),
+        None => print(0),
+    }
+    match "bad".parse_int() {
+        Some(n) => print(n),
+        None => print(-1),
+    }
+    match "3.5".parse_float() {
+        Some(f) => print(f),
+        None => print(0.0),
+    }
+
+    print("".is_empty())
+    print("abc".chars().len())
+
+    mut xs := [10, 20]
+    print(xs.is_empty())
+    match xs.pop() {
+        Some(v) => print(v),
+        None => print(-1),
+    }
+    print(xs.len())
+
+    print(math.sin(0.0))
+    print(math.cos(0.0))
+    r := math.rand_int(1, 10)
+    print(r >= 1 && r <= 10)
+}
+"#,
+    )
+    .unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interpreter runs conversions");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("conv_test.exe")
+    } else {
+        dir.join("conv_test")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, true)
+        .expect("native compile conversions succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert_eq!(
+        native_out,
+        "7\n3\n65\nB\n1\n42\n2\n0\n99\ntrue\n-123\n-1\n3.5\ntrue\n3\nfalse\n20\n1\n0\n1\ntrue\n"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

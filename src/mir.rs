@@ -562,7 +562,9 @@ impl<'a> MirBuilder<'a> {
                 UnaryOp::Deref => self.lower_expr(inner, bb, false),
                 UnaryOp::Neg | UnaryOp::Not => self.lower_expr(inner, bb, is_move),
             },
-            ExprKind::Try(inner) => self.lower_expr(inner, bb, is_move),
+            ExprKind::Cast { expr: inner, .. } | ExprKind::Try(inner) => {
+                self.lower_expr(inner, bb, is_move)
+            }
             ExprKind::FieldAccess { object, .. } | ExprKind::TupleIndex { target: object, .. } => {
                 self.lower_expr(object, bb, false)
             }

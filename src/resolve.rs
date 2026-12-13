@@ -553,7 +553,9 @@ impl<'a> Resolver<'a> {
                     }
                 }
             }
-            ExprKind::Unary { expr: inner, .. } | ExprKind::Try(inner) => self.resolve_expr(inner),
+            ExprKind::Unary { expr: inner, .. }
+            | ExprKind::Cast { expr: inner, .. }
+            | ExprKind::Try(inner) => self.resolve_expr(inner),
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.resolve_expr(lhs);
                 self.resolve_expr(rhs);

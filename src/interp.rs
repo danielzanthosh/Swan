@@ -502,6 +502,31 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 }
                 Ok(Flow::Value(Value::String(out)))
             }
+            ExprKind::Cast { expr: inner, ty } => {
+                let val = match self.eval_expr(inner)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                let target_name = match ty {
+                    crate::ast::TypeExpr::Named { name, .. } => self.interner.resolve(*name),
+                    _ => "",
+                };
+                let res = match (val, target_name) {
+                    (Value::Int(i), "Float") => Value::Float(i as f64),
+                    (Value::Float(f), "Int") => Value::Int(f as i64),
+                    (Value::Int(i), "Char") => {
+                        let ch = char::from_u32(i as u32).ok_or_else(|| RuntimeError {
+                            message: format!("invalid Unicode scalar value `{}` in `as Char`", i),
+                            span: expr.span,
+                        })?;
+                        Value::Char(ch)
+                    }
+                    (Value::Char(c), "Int") => Value::Int(c as i64),
+                    (Value::Bool(b), "Int") => Value::Int(if b { 1 } else { 0 }),
+                    (v, _) => v,
+                };
+                Ok(Flow::Value(res))
+            }
             ExprKind::Try(inner) => {
                 let val = match self.eval_expr(inner)? {
                     Flow::Value(v) => v,
@@ -711,9 +736,21 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                         }
                     }
 
-                    // Built-in Array / String methods
+                    // Built-in Array / String / Primitive methods
                     let method_name = self.interner.resolve(*field);
-                    if matches!(method_name, "len" | "push") {
+                    if matches!(
+                        method_name,
+                        "len"
+                            | "is_empty"
+                            | "push"
+                            | "pop"
+                            | "to_float"
+                            | "to_int"
+                            | "to_string"
+                            | "parse_int"
+                            | "parse_float"
+                            | "chars"
+                    ) {
                         let mut eval_args = Vec::with_capacity(args.len());
                         for arg in args {
                             match self.eval_expr(arg)? {
@@ -721,18 +758,7 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                                 other => return Ok(other),
                             }
                         }
-                        if method_name == "len" {
-                            let obj_val = match self.eval_expr(object)? {
-                                Flow::Value(v) => v,
-                                other => return Ok(other),
-                            };
-                            let n = match obj_val {
-                                Value::Array(items) => items.len() as i64,
-                                Value::String(s) => s.chars().count() as i64,
-                                _ => unreachable!("typechecked len"),
-                            };
-                            return Ok(Flow::Value(Value::Int(n)));
-                        } else if method_name == "push" {
+                        if method_name == "push" {
                             if let ExprKind::Var(_) = object.kind {
                                 let def_id = self.resolution.node_to_def[&object.id];
                                 if let Some(Value::Array(items)) =
@@ -743,6 +769,83 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                             }
                             return Ok(Flow::Value(Value::Unit));
                         }
+                        if method_name == "pop" {
+                            let opt_def = self.resolution.option_def.expect("Option");
+                            let popped = if let ExprKind::Var(_) = object.kind {
+                                let def_id = self.resolution.node_to_def[&object.id];
+                                if let Some(Value::Array(items)) =
+                                    self.current_frame_mut().get_mut(&def_id)
+                                {
+                                    items.pop()
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            };
+                            return Ok(Flow::Value(match popped {
+                                Some(v) => Value::Enum {
+                                    def_id: opt_def,
+                                    variant: self.prelude_variant(opt_def, "Some"),
+                                    fields: vec![v],
+                                },
+                                None => Value::Enum {
+                                    def_id: opt_def,
+                                    variant: self.prelude_variant(opt_def, "None"),
+                                    fields: Vec::new(),
+                                },
+                            }));
+                        }
+                        let obj_val = match self.eval_expr(object)? {
+                            Flow::Value(v) => v,
+                            other => return Ok(other),
+                        };
+                        let res = match (method_name, obj_val) {
+                            ("len", Value::Array(items)) => Value::Int(items.len() as i64),
+                            ("len", Value::String(s)) => Value::Int(s.chars().count() as i64),
+                            ("is_empty", Value::Array(items)) => Value::Bool(items.is_empty()),
+                            ("is_empty", Value::String(s)) => Value::Bool(s.is_empty()),
+                            ("to_float", Value::Int(i)) => Value::Float(i as f64),
+                            ("to_int", Value::Float(f)) => Value::Int(f as i64),
+                            ("to_int", Value::Bool(b)) => Value::Int(if b { 1 } else { 0 }),
+                            ("to_int", Value::Char(c)) => Value::Int(c as i64),
+                            ("to_string", v) => Value::String(v.to_string()),
+                            ("chars", Value::String(s)) => {
+                                Value::Array(s.chars().map(Value::Char).collect())
+                            }
+                            ("parse_int", Value::String(s)) => {
+                                let opt_def = self.resolution.option_def.expect("Option");
+                                match s.trim().parse::<i64>() {
+                                    Ok(n) => Value::Enum {
+                                        def_id: opt_def,
+                                        variant: self.prelude_variant(opt_def, "Some"),
+                                        fields: vec![Value::Int(n)],
+                                    },
+                                    Err(_) => Value::Enum {
+                                        def_id: opt_def,
+                                        variant: self.prelude_variant(opt_def, "None"),
+                                        fields: Vec::new(),
+                                    },
+                                }
+                            }
+                            ("parse_float", Value::String(s)) => {
+                                let opt_def = self.resolution.option_def.expect("Option");
+                                match s.trim().parse::<f64>() {
+                                    Ok(f) => Value::Enum {
+                                        def_id: opt_def,
+                                        variant: self.prelude_variant(opt_def, "Some"),
+                                        fields: vec![Value::Float(f)],
+                                    },
+                                    Err(_) => Value::Enum {
+                                        def_id: opt_def,
+                                        variant: self.prelude_variant(opt_def, "None"),
+                                        fields: Vec::new(),
+                                    },
+                                }
+                            }
+                            _ => unreachable!("typechecked built-in method"),
+                        };
+                        return Ok(Flow::Value(res));
                     }
 
                     // Method call: evaluate receiver + args
@@ -953,6 +1056,41 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 Value::Float(x) => Ok(Value::Float(x.ceil())),
                 _ => unreachable!(),
             },
+            ("math", "sin") => match args[0] {
+                Value::Float(x) => Ok(Value::Float(x.sin())),
+                _ => unreachable!(),
+            },
+            ("math", "cos") => match args[0] {
+                Value::Float(x) => Ok(Value::Float(x.cos())),
+                _ => unreachable!(),
+            },
+            ("math", "log") => match args[0] {
+                Value::Float(x) => Ok(Value::Float(x.ln())),
+                _ => unreachable!(),
+            },
+            ("math", "pi") => Ok(Value::Float(std::f64::consts::PI)),
+            ("math", "e") => Ok(Value::Float(std::f64::consts::E)),
+            ("math", "rand_int") => match (args[0].clone(), args[1].clone()) {
+                (Value::Int(mut lo), Value::Int(mut hi)) => {
+                    if hi < lo {
+                        std::mem::swap(&mut lo, &mut hi);
+                    }
+                    let mut x = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos() as u64)
+                        .unwrap_or(88172645463325252)
+                        ^ (self.next_task_id as u64).wrapping_mul(0x9e3779b97f4a7c15);
+                    if x == 0 {
+                        x = 88172645463325252;
+                    }
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    let span_u = (hi.wrapping_sub(lo) as u64).saturating_add(1);
+                    Ok(Value::Int(lo.wrapping_add((x % span_u) as i64)))
+                }
+                _ => unreachable!(),
+            },
             ("strings", "trim") => match &args[0] {
                 Value::String(s) => Ok(Value::String(s.trim().to_owned())),
                 _ => unreachable!(),
@@ -1015,6 +1153,50 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 Ok(Value::String(
                     line.trim_end_matches(['\r', '\n']).to_owned(),
                 ))
+            }
+            ("io", "read_int") => {
+                let mut line = String::new();
+                std::io::stdin()
+                    .read_line(&mut line)
+                    .map_err(|e| RuntimeError {
+                        message: format!("I/O error in std.io.read_int: {}", e),
+                        span,
+                    })?;
+                let opt_def = self.resolution.option_def.expect("Option");
+                match line.trim().parse::<i64>() {
+                    Ok(n) => Ok(Value::Enum {
+                        def_id: opt_def,
+                        variant: self.prelude_variant(opt_def, "Some"),
+                        fields: vec![Value::Int(n)],
+                    }),
+                    Err(_) => Ok(Value::Enum {
+                        def_id: opt_def,
+                        variant: self.prelude_variant(opt_def, "None"),
+                        fields: Vec::new(),
+                    }),
+                }
+            }
+            ("io", "read_float") => {
+                let mut line = String::new();
+                std::io::stdin()
+                    .read_line(&mut line)
+                    .map_err(|e| RuntimeError {
+                        message: format!("I/O error in std.io.read_float: {}", e),
+                        span,
+                    })?;
+                let opt_def = self.resolution.option_def.expect("Option");
+                match line.trim().parse::<f64>() {
+                    Ok(f) => Ok(Value::Enum {
+                        def_id: opt_def,
+                        variant: self.prelude_variant(opt_def, "Some"),
+                        fields: vec![Value::Float(f)],
+                    }),
+                    Err(_) => Ok(Value::Enum {
+                        def_id: opt_def,
+                        variant: self.prelude_variant(opt_def, "None"),
+                        fields: Vec::new(),
+                    }),
+                }
             }
             ("io", "eprint") => match &args[0] {
                 Value::String(s) => {

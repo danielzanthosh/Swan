@@ -620,6 +620,26 @@ impl<'a> CGen<'a> {
              static inline const char* swan_fmt_char(uint32_t c) {\n\
                  char* b = (char*)malloc(8); b[0] = (char)c; b[1] = '\\0'; return b;\n\
              }\n\
+             static inline bool swan_try_parse_int(const char* s, int64_t* out) {\n\
+                 while (*s && isspace((unsigned char)*s)) s++;\n\
+                 if (*s == '\\0') return false;\n\
+                 char* end = NULL;\n\
+                 long long v = strtoll(s, &end, 10);\n\
+                 if (end == s) return false;\n\
+                 while (*end && isspace((unsigned char)*end)) end++;\n\
+                 if (*end != '\\0') return false;\n\
+                 *out = (int64_t)v; return true;\n\
+             }\n\
+             static inline bool swan_try_parse_float(const char* s, double* out) {\n\
+                 while (*s && isspace((unsigned char)*s)) s++;\n\
+                 if (*s == '\\0') return false;\n\
+                 char* end = NULL;\n\
+                 double v = strtod(s, &end);\n\
+                 if (end == s) return false;\n\
+                 while (*end && isspace((unsigned char)*end)) end++;\n\
+                 if (*end != '\\0') return false;\n\
+                 *out = v; return true;\n\
+             }\n\
              static inline const char* swan_str_concat(const char* a, const char* b) {\n\
                  size_t la = strlen(a), lb = strlen(b);\n\
                  char* r = (char*)malloc(la + lb + 1);\n\
@@ -630,6 +650,19 @@ impl<'a> CGen<'a> {
              static inline int64_t swan_std_math_min(int64_t a, int64_t b) { return a < b ? a : b; }\n\
              static inline int64_t swan_std_math_max(int64_t a, int64_t b) { return a > b ? a : b; }\n\
              static inline int64_t swan_std_math_clamp(int64_t x, int64_t lo, int64_t hi) { return x < lo ? lo : (x > hi ? hi : x); }\n\
+             static uint64_t swan_rng_state = 0;\n\
+             static inline int64_t swan_std_math_rand_int(int64_t lo, int64_t hi) {\n\
+                 if (hi < lo) { int64_t t = lo; lo = hi; hi = t; }\n\
+                 if (swan_rng_state == 0) {\n\
+                     swan_rng_state = (uint64_t)swan_std_time_now_ms() ^ 0x9e3779b97f4a7c15ULL;\n\
+                     if (swan_rng_state == 0) swan_rng_state = 88172645463325252ULL;\n\
+                 }\n\
+                 uint64_t x = swan_rng_state;\n\
+                 x ^= x << 13; x ^= x >> 7; x ^= x << 17;\n\
+                 swan_rng_state = x;\n\
+                 uint64_t span = (uint64_t)(hi - lo) + 1ULL;\n\
+                 return lo + (int64_t)(x % span);\n\
+             }\n\
              static inline const char* swan_std_strings_trim(const char* s) {\n\
                  while (*s && isspace((unsigned char)*s)) s++;\n\
                  size_t len = strlen(s);\n\
@@ -1371,6 +1404,12 @@ impl<'a> CGen<'a> {
                 }
                 Ok(res_tmp)
             }
+            ExprKind::Cast { expr: inner, .. } => {
+                let v = self.emit_expr(inner, out, depth)?;
+                let dst_ty = self.tc.node_types[&expr.id];
+                let dst_c = self.c_type(dst_ty);
+                Ok(format!("(({})({}))", dst_c, v))
+            }
             ExprKind::Try(inner) => {
                 let inner_ty = self.tc.node_types[&inner.id];
                 let inner_cty = self.c_type(inner_ty);
@@ -1731,12 +1770,133 @@ impl<'a> CGen<'a> {
                     let ov = self.emit_expr(object, out, depth)?;
                     return Ok(format!("((int64_t)strlen({}))", ov));
                 }
+                (Type::Array(_), "is_empty") => {
+                    let ov = self.emit_expr(object, out, depth)?;
+                    return Ok(format!("(({}).len == 0)", ov));
+                }
+                (Type::String, "is_empty") => {
+                    let ov = self.emit_expr(object, out, depth)?;
+                    return Ok(format!("(strlen({}) == 0)", ov));
+                }
                 (Type::Array(_), "push") => {
                     let acty = self.c_type(obj_ty);
                     let olv = self.emit_lvalue(object, out, depth)?;
                     let av = self.emit_expr(&args[0], out, depth)?;
                     let _ = writeln!(out, "{}{}_push(&({}), {});", ind, acty, olv, av);
                     return Ok("SWAN_UNIT".to_owned());
+                }
+                (Type::Array(_), "pop") => {
+                    let olv = self.emit_lvalue(object, out, depth)?;
+                    let res_ty = self.tc.node_types[&call_expr.id];
+                    let cty = self.c_type(res_ty);
+                    let tmp = self.next_tmp();
+                    let opt_def = self.resolution.option_def.expect("Option");
+                    let vars = &self.tc.enum_variants[&opt_def];
+                    let some_tag = vars
+                        .iter()
+                        .position(|(n, _, _)| self.sym(*n) == "Some")
+                        .unwrap_or(0);
+                    let none_tag = vars
+                        .iter()
+                        .position(|(n, _, _)| self.sym(*n) == "None")
+                        .unwrap_or(1);
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {{0}}; if (({}).len > 0) {{ {}.tag = {}; {}.data.v{}.f0 = ({}).data[--({}).len]; }} else {{ {}.tag = {}; }}",
+                        ind, cty, tmp, olv, tmp, some_tag, tmp, some_tag, olv, olv, tmp, none_tag
+                    );
+                    return Ok(tmp);
+                }
+                (Type::Int, "to_float") => {
+                    let ov = self.emit_expr(object, out, depth)?;
+                    return Ok(format!("((double)({}))", ov));
+                }
+                (Type::Float, "to_int") => {
+                    let ov = self.emit_expr(object, out, depth)?;
+                    return Ok(format!("((int64_t)({}))", ov));
+                }
+                (Type::Bool, "to_int") => {
+                    let ov = self.emit_expr(object, out, depth)?;
+                    return Ok(format!("((int64_t)(({}) ? 1 : 0))", ov));
+                }
+                (Type::Char, "to_int") => {
+                    let ov = self.emit_expr(object, out, depth)?;
+                    return Ok(format!("((int64_t)({}))", ov));
+                }
+                (Type::Int, "to_string") => {
+                    let ov = self.emit_expr(object, out, depth)?;
+                    return Ok(format!("swan_fmt_int({})", ov));
+                }
+                (Type::Float, "to_string") => {
+                    let ov = self.emit_expr(object, out, depth)?;
+                    return Ok(format!("swan_fmt_float({})", ov));
+                }
+                (Type::Bool, "to_string") => {
+                    let ov = self.emit_expr(object, out, depth)?;
+                    return Ok(format!("swan_fmt_bool({})", ov));
+                }
+                (Type::Char, "to_string") => {
+                    let ov = self.emit_expr(object, out, depth)?;
+                    return Ok(format!("swan_fmt_char({})", ov));
+                }
+                (Type::String, "to_string") => {
+                    return self.emit_expr(object, out, depth);
+                }
+                (Type::String, "parse_int") => {
+                    let sv = self.emit_expr(object, out, depth)?;
+                    let res_ty = self.tc.node_types[&call_expr.id];
+                    let cty = self.c_type(res_ty);
+                    let tmp = self.next_tmp();
+                    let opt_def = self.resolution.option_def.expect("Option");
+                    let vars = &self.tc.enum_variants[&opt_def];
+                    let some_tag = vars
+                        .iter()
+                        .position(|(n, _, _)| self.sym(*n) == "Some")
+                        .unwrap_or(0);
+                    let none_tag = vars
+                        .iter()
+                        .position(|(n, _, _)| self.sym(*n) == "None")
+                        .unwrap_or(1);
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {{0}}; {{ int64_t _pv = 0; if (swan_try_parse_int({}, &_pv)) {{ {}.tag = {}; {}.data.v{}.f0 = _pv; }} else {{ {}.tag = {}; }} }}",
+                        ind, cty, tmp, sv, tmp, some_tag, tmp, some_tag, tmp, none_tag
+                    );
+                    return Ok(tmp);
+                }
+                (Type::String, "parse_float") => {
+                    let sv = self.emit_expr(object, out, depth)?;
+                    let res_ty = self.tc.node_types[&call_expr.id];
+                    let cty = self.c_type(res_ty);
+                    let tmp = self.next_tmp();
+                    let opt_def = self.resolution.option_def.expect("Option");
+                    let vars = &self.tc.enum_variants[&opt_def];
+                    let some_tag = vars
+                        .iter()
+                        .position(|(n, _, _)| self.sym(*n) == "Some")
+                        .unwrap_or(0);
+                    let none_tag = vars
+                        .iter()
+                        .position(|(n, _, _)| self.sym(*n) == "None")
+                        .unwrap_or(1);
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {{0}}; {{ double _pv = 0.0; if (swan_try_parse_float({}, &_pv)) {{ {}.tag = {}; {}.data.v{}.f0 = _pv; }} else {{ {}.tag = {}; }} }}",
+                        ind, cty, tmp, sv, tmp, some_tag, tmp, some_tag, tmp, none_tag
+                    );
+                    return Ok(tmp);
+                }
+                (Type::String, "chars") => {
+                    let sv = self.emit_expr(object, out, depth)?;
+                    let res_ty = self.tc.node_types[&call_expr.id];
+                    let cty = self.c_type(res_ty);
+                    let tmp = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {{0}}; {{ const unsigned char* _cs = (const unsigned char*)({}); while (*_cs) {{ uint32_t _cp = *_cs++; {}_push(&{}, _cp); }} }}",
+                        ind, cty, tmp, sv, cty, tmp
+                    );
+                    return Ok(tmp);
                 }
                 _ => {}
             }
@@ -1818,6 +1978,15 @@ impl<'a> CGen<'a> {
             ("math", "sqrt") => Ok(format!("sqrt({})", c_args[0])),
             ("math", "floor") => Ok(format!("floor({})", c_args[0])),
             ("math", "ceil") => Ok(format!("ceil({})", c_args[0])),
+            ("math", "sin") => Ok(format!("sin({})", c_args[0])),
+            ("math", "cos") => Ok(format!("cos({})", c_args[0])),
+            ("math", "log") => Ok(format!("log({})", c_args[0])),
+            ("math", "pi") => Ok("3.14159265358979323846".to_owned()),
+            ("math", "e") => Ok("2.71828182845904523536".to_owned()),
+            ("math", "rand_int") => Ok(format!(
+                "swan_std_math_rand_int({}, {})",
+                c_args[0], c_args[1]
+            )),
             ("strings", "trim") => Ok(format!("swan_std_strings_trim({})", c_args[0])),
             ("strings", "to_upper") => Ok(format!("swan_std_strings_to_upper({})", c_args[0])),
             ("strings", "to_lower") => Ok(format!("swan_std_strings_to_lower({})", c_args[0])),
@@ -1874,6 +2043,48 @@ impl<'a> CGen<'a> {
                 Ok(res)
             }
             ("io", "read_line") => Ok("swan_std_io_read_line()".to_owned()),
+            ("io", "read_int") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let opt_def = self.resolution.option_def.expect("Option");
+                let vars = &self.tc.enum_variants[&opt_def];
+                let some_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Some")
+                    .unwrap_or(0);
+                let none_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "None")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ const char* _ln = swan_std_io_read_line(); int64_t _pv = 0; if (swan_try_parse_int(_ln, &_pv)) {{ {}.tag = {}; {}.data.v{}.f0 = _pv; }} else {{ {}.tag = {}; }} }}",
+                    ind, cty, tmp, tmp, some_tag, tmp, some_tag, tmp, none_tag
+                );
+                Ok(tmp)
+            }
+            ("io", "read_float") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let opt_def = self.resolution.option_def.expect("Option");
+                let vars = &self.tc.enum_variants[&opt_def];
+                let some_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Some")
+                    .unwrap_or(0);
+                let none_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "None")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ const char* _ln = swan_std_io_read_line(); double _pv = 0.0; if (swan_try_parse_float(_ln, &_pv)) {{ {}.tag = {}; {}.data.v{}.f0 = _pv; }} else {{ {}.tag = {}; }} }}",
+                    ind, cty, tmp, tmp, some_tag, tmp, some_tag, tmp, none_tag
+                );
+                Ok(tmp)
+            }
             ("io", "eprint") => Ok(format!("swan_std_io_eprint({})", c_args[0])),
             ("io", "write") => Ok(format!("swan_std_io_write({})", c_args[0])),
             ("time", "now_ms") => Ok("swan_std_time_now_ms()".to_owned()),
@@ -2210,7 +2421,9 @@ impl<'a> CGen<'a> {
                     }
                 }
             }
-            ExprKind::Unary { expr: inner, .. } | ExprKind::Try(inner) => {
+            ExprKind::Unary { expr: inner, .. }
+            | ExprKind::Cast { expr: inner, .. }
+            | ExprKind::Try(inner) => {
                 self.walk_expr_captures(inner, bound, seen, captures);
             }
             ExprKind::Binary { lhs, rhs, .. } | ExprKind::Pipe { lhs, rhs } => {

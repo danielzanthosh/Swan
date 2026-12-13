@@ -6,6 +6,8 @@ pub enum StdType {
     String,
     Unit,
     ArrayString,
+    OptionInt,
+    OptionFloat,
     OptionString,
     ResultString,
     ResultUnit,
@@ -74,6 +76,42 @@ const MATH_FNS: &[StdFnSig] = &[
         name: "ceil",
         params: &[StdType::Float],
         ret: StdType::Float,
+    },
+    StdFnSig {
+        module: "math",
+        name: "sin",
+        params: &[StdType::Float],
+        ret: StdType::Float,
+    },
+    StdFnSig {
+        module: "math",
+        name: "cos",
+        params: &[StdType::Float],
+        ret: StdType::Float,
+    },
+    StdFnSig {
+        module: "math",
+        name: "log",
+        params: &[StdType::Float],
+        ret: StdType::Float,
+    },
+    StdFnSig {
+        module: "math",
+        name: "pi",
+        params: &[],
+        ret: StdType::Float,
+    },
+    StdFnSig {
+        module: "math",
+        name: "e",
+        params: &[],
+        ret: StdType::Float,
+    },
+    StdFnSig {
+        module: "math",
+        name: "rand_int",
+        params: &[StdType::Int, StdType::Int],
+        ret: StdType::Int,
     },
 ];
 
@@ -152,6 +190,18 @@ const IO_FNS: &[StdFnSig] = &[
         name: "write",
         params: &[StdType::String],
         ret: StdType::Unit,
+    },
+    StdFnSig {
+        module: "io",
+        name: "read_int",
+        params: &[],
+        ret: StdType::OptionInt,
+    },
+    StdFnSig {
+        module: "io",
+        name: "read_float",
+        params: &[],
+        ret: StdType::OptionFloat,
     },
 ];
 

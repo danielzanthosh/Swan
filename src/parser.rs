@@ -1011,7 +1011,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_mul(&mut self, allow_struct_lit: bool) -> Option<Expr> {
-        let mut lhs = self.parse_unary(allow_struct_lit)?;
+        let mut lhs = self.parse_cast(allow_struct_lit)?;
         loop {
             let op = match self.peek_kind() {
                 TokenKind::Star => BinaryOp::Mul,
@@ -1020,7 +1020,7 @@ impl<'a> Parser<'a> {
                 _ => break,
             };
             self.bump();
-            let rhs = self.parse_unary(allow_struct_lit)?;
+            let rhs = self.parse_cast(allow_struct_lit)?;
             let span = lhs.span.merge(rhs.span);
             lhs = Expr {
                 id: self.alloc_id(),
@@ -1033,6 +1033,24 @@ impl<'a> Parser<'a> {
             };
         }
         Some(lhs)
+    }
+
+    fn parse_cast(&mut self, allow_struct_lit: bool) -> Option<Expr> {
+        let mut expr = self.parse_unary(allow_struct_lit)?;
+        while *self.peek_kind() == TokenKind::As {
+            self.bump();
+            let ty = self.parse_type_expr()?;
+            let span = expr.span.merge(ty.span());
+            expr = Expr {
+                id: self.alloc_id(),
+                kind: ExprKind::Cast {
+                    expr: Box::new(expr),
+                    ty,
+                },
+                span,
+            };
+        }
+        Some(expr)
     }
 
     fn parse_unary(&mut self, allow_struct_lit: bool) -> Option<Expr> {

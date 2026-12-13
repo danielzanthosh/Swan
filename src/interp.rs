@@ -42,6 +42,10 @@ pub enum Value {
         frame_idx: usize,
         def_id: DefId,
     },
+    Future {
+        env: HashMap<DefId, Value>,
+        block: Block,
+    },
     Unit,
 }
 
@@ -149,6 +153,7 @@ impl fmt::Display for Value {
             Value::Enum { .. } => write!(f, "<enum>"),
             Value::Function(_) | Value::Closure { .. } => write!(f, "<function>"),
             Value::Ref { .. } => write!(f, "<ref>"),
+            Value::Future { .. } => write!(f, "<future>"),
             Value::Unit => write!(f, "()"),
         }
     }
@@ -231,7 +236,13 @@ pub fn interpret_function<'a>(
         maps: HashMap::new(),
         next_map_id: 1,
         sockets: HashMap::new(),
+        listeners: HashMap::new(),
         next_sock_id: 1,
+        boxes: HashMap::new(),
+        rcs: HashMap::new(),
+        chans: HashMap::new(),
+        mutexes: HashMap::new(),
+        next_mem_id: 1,
         output,
     };
     interp.call_function(target_fn, Vec::new(), target_fn.span)
@@ -247,7 +258,13 @@ struct Interpreter<'a, 'w> {
     maps: HashMap<i64, HashMap<String, i64>>,
     next_map_id: i64,
     sockets: HashMap<i64, std::net::TcpStream>,
+    listeners: HashMap<i64, std::net::TcpListener>,
     next_sock_id: i64,
+    boxes: HashMap<i64, i64>,
+    rcs: HashMap<i64, (i64, i64)>,
+    chans: HashMap<i64, std::collections::VecDeque<i64>>,
+    mutexes: HashMap<i64, i64>,
+    next_mem_id: i64,
     output: &'w mut dyn Write,
 }
 
@@ -758,6 +775,11 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                             | "parse_int"
                             | "parse_float"
                             | "chars"
+                            | "map"
+                            | "filter"
+                            | "reduce"
+                            | "any"
+                            | "all"
                     ) {
                         let mut eval_args = Vec::with_capacity(args.len());
                         for arg in args {
@@ -820,6 +842,71 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                             ("to_string", v) => Value::String(v.to_string()),
                             ("chars", Value::String(s)) => {
                                 Value::Array(s.chars().map(Value::Char).collect())
+                            }
+                            ("map", Value::Array(items)) => {
+                                let func = eval_args.into_iter().next().unwrap();
+                                let mut out = Vec::with_capacity(items.len());
+                                for item in items {
+                                    out.push(self.invoke_value(
+                                        func.clone(),
+                                        vec![item],
+                                        expr.span,
+                                    )?);
+                                }
+                                Value::Array(out)
+                            }
+                            ("filter", Value::Array(items)) => {
+                                let func = eval_args.into_iter().next().unwrap();
+                                let mut out = Vec::new();
+                                for item in items {
+                                    if let Value::Bool(true) = self.invoke_value(
+                                        func.clone(),
+                                        vec![item.clone()],
+                                        expr.span,
+                                    )? {
+                                        out.push(item);
+                                    }
+                                }
+                                Value::Array(out)
+                            }
+                            ("reduce", Value::Array(items)) => {
+                                let mut it = eval_args.into_iter();
+                                let mut acc = it.next().unwrap();
+                                let func = it.next().unwrap();
+                                for item in items {
+                                    acc = self.invoke_value(
+                                        func.clone(),
+                                        vec![acc, item],
+                                        expr.span,
+                                    )?;
+                                }
+                                acc
+                            }
+                            ("any", Value::Array(items)) => {
+                                let func = eval_args.into_iter().next().unwrap();
+                                let mut found = false;
+                                for item in items {
+                                    if let Value::Bool(true) =
+                                        self.invoke_value(func.clone(), vec![item], expr.span)?
+                                    {
+                                        found = true;
+                                        break;
+                                    }
+                                }
+                                Value::Bool(found)
+                            }
+                            ("all", Value::Array(items)) => {
+                                let func = eval_args.into_iter().next().unwrap();
+                                let mut ok = true;
+                                for item in items {
+                                    if let Value::Bool(false) =
+                                        self.invoke_value(func.clone(), vec![item], expr.span)?
+                                    {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                                Value::Bool(ok)
                             }
                             ("parse_int", Value::String(s)) => {
                                 let opt_def = self.resolution.option_def.expect("Option");
@@ -995,6 +1082,62 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                     }
                 } else {
                     Ok(Flow::Value(Value::Unit))
+                }
+            }
+            ExprKind::IfLet {
+                pattern,
+                expr: scrutinee,
+                then_block,
+                else_branch,
+            } => {
+                let scr = match self.eval_expr(scrutinee)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                let mut bindings = Vec::new();
+                if self.match_pattern(pattern, &scr, &mut bindings) {
+                    self.frames.push(HashMap::new());
+                    for (did, bval) in bindings {
+                        if let Some(frame) = self.frames.last_mut() {
+                            frame.insert(did, bval);
+                        }
+                    }
+                    let res = self.eval_block(then_block);
+                    self.frames.pop();
+                    res
+                } else if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.eval_block(b),
+                        ElseBranch::If(e) => self.eval_expr(e),
+                    }
+                } else {
+                    Ok(Flow::Value(Value::Unit))
+                }
+            }
+            ExprKind::Unsafe(b) => self.eval_block(b),
+            ExprKind::Async(b) => {
+                let env = self.frames.last().cloned().unwrap_or_default();
+                Ok(Flow::Value(Value::Future {
+                    env,
+                    block: b.clone(),
+                }))
+            }
+            ExprKind::Await(inner) => {
+                let fval = match self.eval_expr(inner)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                match fval {
+                    Value::Future { env, block } => {
+                        self.frames.push(env);
+                        let res = self.eval_block(&block);
+                        self.frames.pop();
+                        match res? {
+                            Flow::Value(v) | Flow::Return(v) => Ok(Flow::Value(v)),
+                            Flow::Break | Flow::Continue => Ok(Flow::Value(Value::Unit)),
+                        }
+                    }
+                    _ => unreachable!("typechecked Future"),
                 }
             }
             ExprKind::Block(b) => self.eval_block(b),
@@ -1320,6 +1463,117 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 }
                 _ => unreachable!(),
             },
+            ("sync", "chan_new") => {
+                let id = self.next_mem_id;
+                self.next_mem_id += 1;
+                self.chans.insert(id, std::collections::VecDeque::new());
+                Ok(Value::Int(id))
+            }
+            ("sync", "chan_send") => match (&args[0], &args[1]) {
+                (Value::Int(id), Value::Int(val)) => {
+                    if let Some(q) = self.chans.get_mut(id) {
+                        q.push_back(*val);
+                    }
+                    Ok(Value::Unit)
+                }
+                _ => unreachable!(),
+            },
+            ("sync", "chan_recv") => match args[0] {
+                Value::Int(id) => {
+                    let val = self
+                        .chans
+                        .get_mut(&id)
+                        .and_then(|q| q.pop_front())
+                        .unwrap_or(0);
+                    Ok(Value::Int(val))
+                }
+                _ => unreachable!(),
+            },
+            ("sync", "mutex_new") => match args[0] {
+                Value::Int(val) => {
+                    let id = self.next_mem_id;
+                    self.next_mem_id += 1;
+                    self.mutexes.insert(id, val);
+                    Ok(Value::Int(id))
+                }
+                _ => unreachable!(),
+            },
+            ("sync", "mutex_lock_get") => match args[0] {
+                Value::Int(id) => Ok(Value::Int(*self.mutexes.get(&id).unwrap_or(&0))),
+                _ => unreachable!(),
+            },
+            ("sync", "mutex_set_unlock") => match (&args[0], &args[1]) {
+                (Value::Int(id), Value::Int(val)) => {
+                    self.mutexes.insert(*id, *val);
+                    Ok(Value::Unit)
+                }
+                _ => unreachable!(),
+            },
+            ("mem", "box_new") => match args[0] {
+                Value::Int(val) => {
+                    let id = self.next_mem_id;
+                    self.next_mem_id += 1;
+                    self.boxes.insert(id, val);
+                    Ok(Value::Int(id))
+                }
+                _ => unreachable!(),
+            },
+            ("mem", "box_get") => match args[0] {
+                Value::Int(id) => Ok(Value::Int(*self.boxes.get(&id).unwrap_or(&0))),
+                _ => unreachable!(),
+            },
+            ("mem", "box_set") => match (&args[0], &args[1]) {
+                (Value::Int(id), Value::Int(val)) => {
+                    self.boxes.insert(*id, *val);
+                    Ok(Value::Unit)
+                }
+                _ => unreachable!(),
+            },
+            ("mem", "box_free") => match args[0] {
+                Value::Int(id) => {
+                    self.boxes.remove(&id);
+                    Ok(Value::Unit)
+                }
+                _ => unreachable!(),
+            },
+            ("mem", "rc_new") => match args[0] {
+                Value::Int(val) => {
+                    let id = self.next_mem_id;
+                    self.next_mem_id += 1;
+                    self.rcs.insert(id, (1, val));
+                    Ok(Value::Int(id))
+                }
+                _ => unreachable!(),
+            },
+            ("mem", "rc_clone") => match args[0] {
+                Value::Int(id) => {
+                    if let Some((cnt, _)) = self.rcs.get_mut(&id) {
+                        *cnt += 1;
+                    }
+                    Ok(Value::Int(id))
+                }
+                _ => unreachable!(),
+            },
+            ("mem", "rc_get") => match args[0] {
+                Value::Int(id) => Ok(Value::Int(self.rcs.get(&id).map(|(_, v)| *v).unwrap_or(0))),
+                _ => unreachable!(),
+            },
+            ("mem", "rc_count") => match args[0] {
+                Value::Int(id) => Ok(Value::Int(self.rcs.get(&id).map(|(c, _)| *c).unwrap_or(0))),
+                _ => unreachable!(),
+            },
+            ("mem", "rc_drop") => match args[0] {
+                Value::Int(id) => {
+                    if let Some((cnt, _)) = self.rcs.get_mut(&id) {
+                        *cnt -= 1;
+                        if *cnt <= 0 {
+                            self.rcs.remove(&id);
+                        }
+                    }
+                    Ok(Value::Unit)
+                }
+                _ => unreachable!(),
+            },
             ("collections", "map_new") => {
                 let id = self.next_map_id;
                 self.next_map_id += 1;
@@ -1461,6 +1715,60 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 }
                 _ => unreachable!(),
             },
+            ("net", "tcp_listen") => match (&args[0], &args[1]) {
+                (Value::String(host), Value::Int(port)) => {
+                    let res_def = self.resolution.result_def.expect("Result");
+                    match std::net::TcpListener::bind((host.as_str(), *port as u16)) {
+                        Ok(listener) => {
+                            let id = self.next_sock_id;
+                            self.next_sock_id += 1;
+                            self.listeners.insert(id, listener);
+                            Ok(Value::Enum {
+                                def_id: res_def,
+                                variant: self.prelude_variant(res_def, "Ok"),
+                                fields: vec![Value::Int(id)],
+                            })
+                        }
+                        Err(e) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Err"),
+                            fields: vec![Value::String(e.to_string())],
+                        }),
+                    }
+                }
+                _ => unreachable!(),
+            },
+            ("net", "tcp_accept") => match args[0] {
+                Value::Int(id) => {
+                    let res_def = self.resolution.result_def.expect("Result");
+                    if let Some(listener) = self.listeners.get(&id) {
+                        match listener.accept() {
+                            Ok((stream, _)) => {
+                                let sid = self.next_sock_id;
+                                self.next_sock_id += 1;
+                                self.sockets.insert(sid, stream);
+                                Ok(Value::Enum {
+                                    def_id: res_def,
+                                    variant: self.prelude_variant(res_def, "Ok"),
+                                    fields: vec![Value::Int(sid)],
+                                })
+                            }
+                            Err(e) => Ok(Value::Enum {
+                                def_id: res_def,
+                                variant: self.prelude_variant(res_def, "Err"),
+                                fields: vec![Value::String(e.to_string())],
+                            }),
+                        }
+                    } else {
+                        Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Err"),
+                            fields: vec![Value::String("invalid listener handle".into())],
+                        })
+                    }
+                }
+                _ => unreachable!(),
+            },
             ("net", "tcp_connect") => match (&args[0], &args[1]) {
                 (Value::String(host), Value::Int(port)) => {
                     let res_def = self.resolution.result_def.expect("Result");
@@ -1544,6 +1852,7 @@ impl<'a, 'w> Interpreter<'a, 'w> {
             ("net", "tcp_close") => match &args[0] {
                 Value::Int(id) => {
                     self.sockets.remove(id);
+                    self.listeners.remove(id);
                     Ok(Value::Unit)
                 }
                 _ => unreachable!(),

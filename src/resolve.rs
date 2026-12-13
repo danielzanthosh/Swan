@@ -650,7 +650,28 @@ impl<'a> Resolver<'a> {
                     }
                 }
             }
-            ExprKind::Block(b) => self.resolve_block(b),
+            ExprKind::IfLet {
+                pattern,
+                expr: scrut,
+                then_block,
+                else_branch,
+            } => {
+                self.resolve_expr(scrut);
+                self.push_scope();
+                self.resolve_pattern(pattern);
+                self.resolve_block(then_block);
+                self.pop_scope();
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.resolve_block(b),
+                        ElseBranch::If(e) => self.resolve_expr(e),
+                    }
+                }
+            }
+            ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Async(b) => {
+                self.resolve_block(b);
+            }
+            ExprKind::Await(inner) => self.resolve_expr(inner),
         }
     }
 

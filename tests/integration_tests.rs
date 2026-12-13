@@ -1313,3 +1313,171 @@ fn package_manager_add_remove_and_lockfile() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn if_let_unsafe_async_and_array_iterators_match_native_and_interp() {
+    let dir = std::env::temp_dir().join("swan_book_features_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let swan_src = dir.join("main.swan");
+    let src = r#"
+maybe_double(flag: Bool, n: Int) -> Option<Int> {
+    if flag { Some(n * 2) } else { None }
+}
+
+main() {
+    a := if let Some(v) = maybe_double(true, 21) { v } else { 0 }
+    b := if let Some(v) = maybe_double(false, 21) { v } else { -1 }
+    print(a)
+    print(b)
+
+    u := unsafe {
+        x := 10
+        x + 32
+    }
+    print(u)
+
+    base := 100
+    fut := async { base + 23 }
+    print(await fut)
+
+    nums := [1, 2, 3, 4, 5]
+    evens := nums.filter(x => x % 2 == 0)
+    doubled := evens.map(x => x * 10)
+    total := doubled.reduce(0, (acc, x) => acc + x)
+    has_big := nums.any(x => x > 4)
+    all_pos := nums.all(x => x > 0)
+    print(total)
+    print(has_big)
+    print(all_pos)
+}
+"#;
+    std::fs::write(&swan_src, src).unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interp runs");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("book_feat.exe")
+    } else {
+        dir.join("book_feat")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, false)
+        .expect("native compile succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert_eq!(native_out, "42\n-1\n42\n123\n60\ntrue\ntrue\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn smart_pointers_channels_mutex_and_tcp_server_match_native_and_interp() {
+    let dir = std::env::temp_dir().join("swan_mem_sync_net_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let free_port = || {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+
+    let make_src = |port: u16| {
+        format!(
+            r#"
+import std.mem
+import std.sync
+import std.net
+
+main() {{
+    b := mem.box_new(10)
+    print(mem.box_get(b))
+    mem.box_set(b, 25)
+    print(mem.box_get(b))
+    mem.box_free(b)
+
+    r1 := mem.rc_new(77)
+    r2 := mem.rc_clone(r1)
+    print(mem.rc_count(r1))
+    print(mem.rc_get(r2))
+    mem.rc_drop(r2)
+    print(mem.rc_count(r1))
+    mem.rc_drop(r1)
+
+    ch := sync.chan_new()
+    sync.chan_send(ch, 55)
+    print(sync.chan_recv(ch))
+
+    mu := sync.mutex_new(10)
+    cur := sync.mutex_lock_get(mu)
+    sync.mutex_set_unlock(mu, cur + 5)
+    print(sync.mutex_lock_get(mu))
+    sync.mutex_set_unlock(mu, 15)
+
+    match net.tcp_listen("127.0.0.1", {port}) {{
+        Ok(srv) => {{
+            match net.tcp_connect("127.0.0.1", {port}) {{
+                Ok(cli) => {{
+                    match net.tcp_accept(srv) {{
+                        Ok(peer) => {{
+                            _ := net.tcp_write(cli, "HI")
+                            match net.tcp_read(peer, 16) {{
+                                Ok(msg) => print(msg),
+                                Err(e) => print(e),
+                            }}
+                            net.tcp_close(peer)
+                        }}
+                        Err(e) => print(e),
+                    }}
+                    net.tcp_close(cli)
+                }}
+                Err(e) => print(e),
+            }}
+            net.tcp_close(srv)
+        }}
+        Err(e) => print(e),
+    }}
+}}
+"#
+        )
+    };
+
+    let p1 = free_port();
+    let swan_src1 = dir.join("interp.swan");
+    std::fs::write(&swan_src1, make_src(p1)).unwrap();
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src1, &mut interp_buf).expect("interp runs");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let p2 = free_port();
+    let swan_src2 = dir.join("native.swan");
+    std::fs::write(&swan_src2, make_src(p2)).unwrap();
+    let exe_path = if cfg!(windows) {
+        dir.join("mem_sync_net.exe")
+    } else {
+        dir.join("mem_sync_net")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src2, &exe_path, false)
+        .expect("native compile succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert_eq!(native_out, "10\n25\n2\n77\n1\n55\n15\nHI\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

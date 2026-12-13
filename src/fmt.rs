@@ -695,7 +695,39 @@ impl<'a> Formatter<'a> {
                 self.push_indent();
                 self.out.push('}');
             }
+            ExprKind::IfLet {
+                pattern,
+                expr: scrut,
+                then_block,
+                else_branch,
+            } => {
+                self.out.push_str("if let ");
+                self.format_pattern(pattern);
+                self.out.push_str(" = ");
+                self.format_expr(scrut, 0);
+                self.out.push(' ');
+                self.format_block(then_block);
+                if let Some(eb) = else_branch {
+                    self.out.push_str(" else ");
+                    match eb {
+                        ElseBranch::Block(b) => self.format_block(b),
+                        ElseBranch::If(e) => self.format_expr(e, 0),
+                    }
+                }
+            }
             ExprKind::Block(b) => self.format_block(b),
+            ExprKind::Unsafe(b) => {
+                self.out.push_str("unsafe ");
+                self.format_block(b);
+            }
+            ExprKind::Async(b) => {
+                self.out.push_str("async ");
+                self.format_block(b);
+            }
+            ExprKind::Await(inner) => {
+                self.out.push_str("await ");
+                self.format_expr(inner, 9);
+            }
         }
         if needs_parens {
             self.out.push(')');

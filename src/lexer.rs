@@ -35,6 +35,10 @@ pub enum TokenKind {
     Pub,
     Import,
     As,
+    Let,
+    Unsafe,
+    Async,
+    Await,
 
     // Operators
     Plus,
@@ -575,6 +579,10 @@ impl<'a> Lexer<'a> {
             "pub" => TokenKind::Pub,
             "import" => TokenKind::Import,
             "as" => TokenKind::As,
+            "let" => TokenKind::Let,
+            "unsafe" => TokenKind::Unsafe,
+            "async" => TokenKind::Async,
+            "await" => TokenKind::Await,
             _ => TokenKind::Ident(self.interner.intern(text)),
         };
         self.push_token(kind, start, self.pos);

@@ -262,6 +262,7 @@ impl<'a> CGen<'a> {
                 if mutable { "m" } else { "c" },
                 self.type_mangle_key(inner)
             ),
+            Type::Future(inner) => format!("fu_{}", self.type_mangle_key(inner)),
             Type::TypeParam(sym) => format!("tp{}", sym.0),
         }
     }
@@ -308,8 +309,25 @@ impl<'a> CGen<'a> {
                 cname
             }
             Type::Ref { inner, .. } => format!("{}*", self.c_type(inner)),
+            Type::Future(inner) => {
+                let cname = format!("swan_future_{}", self.type_mangle_key(inner));
+                self.ensure_future_def(&cname, inner);
+                cname
+            }
             Type::TypeParam(_) => "int64_t".to_owned(),
         }
+    }
+
+    fn ensure_future_def(&mut self, cname: &str, inner: TypeId) {
+        if !self.emitted_types.insert(cname.to_owned()) {
+            return;
+        }
+        let inner_c = self.c_type(inner);
+        let _ = writeln!(
+            self.type_defs,
+            "typedef struct {{ void* ctx; {} (*join)(void*); }} {};",
+            inner_c, cname
+        );
     }
 
     fn ensure_fnptr_def(&mut self, cname: &str, params: &[TypeId], ret: TypeId) {
@@ -613,6 +631,103 @@ impl<'a> CGen<'a> {
              #endif\n\
                  int64_t res = t->result; free(t); return res;\n\
              }\n\
+             static inline int64_t swan_box_new(int64_t v) { int64_t* p = (int64_t*)malloc(sizeof(int64_t)); *p = v; return (int64_t)(intptr_t)p; }\n\
+             static inline int64_t swan_box_get(int64_t h) { return *(int64_t*)(intptr_t)h; }\n\
+             static inline void swan_box_set(int64_t h, int64_t v) { *(int64_t*)(intptr_t)h = v; }\n\
+             static inline void swan_box_free(int64_t h) { free((void*)(intptr_t)h); }\n\
+             typedef struct { int64_t count; int64_t val; } swan_rc_t;\n\
+             static inline int64_t swan_rc_new(int64_t v) { swan_rc_t* r = (swan_rc_t*)malloc(sizeof(swan_rc_t)); r->count = 1; r->val = v; return (int64_t)(intptr_t)r; }\n\
+             static inline int64_t swan_rc_clone(int64_t h) { ((swan_rc_t*)(intptr_t)h)->count++; return h; }\n\
+             static inline int64_t swan_rc_get(int64_t h) { return ((swan_rc_t*)(intptr_t)h)->val; }\n\
+             static inline int64_t swan_rc_count(int64_t h) { return ((swan_rc_t*)(intptr_t)h)->count; }\n\
+             static inline void swan_rc_drop(int64_t h) { swan_rc_t* r = (swan_rc_t*)(intptr_t)h; if (--r->count <= 0) free(r); }\n\
+             typedef struct {\n\
+                 int64_t val;\n\
+             #ifdef _WIN32\n\
+                 CRITICAL_SECTION cs;\n\
+             #else\n\
+                 pthread_mutex_t mu;\n\
+             #endif\n\
+             } swan_mutex_t;\n\
+             static inline int64_t swan_mutex_new(int64_t v) {\n\
+                 swan_mutex_t* m = (swan_mutex_t*)malloc(sizeof(swan_mutex_t)); m->val = v;\n\
+             #ifdef _WIN32\n\
+                 InitializeCriticalSection(&m->cs);\n\
+             #else\n\
+                 pthread_mutex_init(&m->mu, NULL);\n\
+             #endif\n\
+                 return (int64_t)(intptr_t)m;\n\
+             }\n\
+             static inline int64_t swan_mutex_lock_get(int64_t h) {\n\
+                 swan_mutex_t* m = (swan_mutex_t*)(intptr_t)h;\n\
+             #ifdef _WIN32\n\
+                 EnterCriticalSection(&m->cs);\n\
+             #else\n\
+                 pthread_mutex_lock(&m->mu);\n\
+             #endif\n\
+                 return m->val;\n\
+             }\n\
+             static inline void swan_mutex_set_unlock(int64_t h, int64_t v) {\n\
+                 swan_mutex_t* m = (swan_mutex_t*)(intptr_t)h;\n\
+                 m->val = v;\n\
+             #ifdef _WIN32\n\
+                 LeaveCriticalSection(&m->cs);\n\
+             #else\n\
+                 pthread_mutex_unlock(&m->mu);\n\
+             #endif\n\
+             }\n\
+             typedef struct {\n\
+                 int64_t* data; size_t head; size_t len; size_t cap;\n\
+             #ifdef _WIN32\n\
+                 CRITICAL_SECTION cs; CONDITION_VARIABLE cv;\n\
+             #else\n\
+                 pthread_mutex_t mu; pthread_cond_t cv;\n\
+             #endif\n\
+             } swan_chan_t;\n\
+             static inline int64_t swan_chan_new(void) {\n\
+                 swan_chan_t* c = (swan_chan_t*)calloc(1, sizeof(swan_chan_t));\n\
+             #ifdef _WIN32\n\
+                 InitializeCriticalSection(&c->cs); InitializeConditionVariable(&c->cv);\n\
+             #else\n\
+                 pthread_mutex_init(&c->mu, NULL); pthread_cond_init(&c->cv, NULL);\n\
+             #endif\n\
+                 return (int64_t)(intptr_t)c;\n\
+             }\n\
+             static inline void swan_chan_send(int64_t h, int64_t v) {\n\
+                 swan_chan_t* c = (swan_chan_t*)(intptr_t)h;\n\
+             #ifdef _WIN32\n\
+                 EnterCriticalSection(&c->cs);\n\
+             #else\n\
+                 pthread_mutex_lock(&c->mu);\n\
+             #endif\n\
+                 if (c->len == c->cap) {\n\
+                     size_t ncap = c->cap ? c->cap * 2 : 8;\n\
+                     int64_t* nd = (int64_t*)malloc(ncap * sizeof(int64_t));\n\
+                     for (size_t i = 0; i < c->len; i++) nd[i] = c->data[(c->head + i) % c->cap];\n\
+                     free(c->data); c->data = nd; c->head = 0; c->cap = ncap;\n\
+                 }\n\
+                 c->data[(c->head + c->len) % c->cap] = v; c->len++;\n\
+             #ifdef _WIN32\n\
+                 WakeConditionVariable(&c->cv); LeaveCriticalSection(&c->cs);\n\
+             #else\n\
+                 pthread_cond_signal(&c->cv); pthread_mutex_unlock(&c->mu);\n\
+             #endif\n\
+             }\n\
+             static inline int64_t swan_chan_recv(int64_t h) {\n\
+                 swan_chan_t* c = (swan_chan_t*)(intptr_t)h;\n\
+             #ifdef _WIN32\n\
+                 EnterCriticalSection(&c->cs);\n\
+                 while (c->len == 0) SleepConditionVariableCS(&c->cv, &c->cs, INFINITE);\n\
+                 int64_t v = c->data[c->head]; c->head = (c->head + 1) % c->cap; c->len--;\n\
+                 LeaveCriticalSection(&c->cs);\n\
+             #else\n\
+                 pthread_mutex_lock(&c->mu);\n\
+                 while (c->len == 0) pthread_cond_wait(&c->cv, &c->mu);\n\
+                 int64_t v = c->data[c->head]; c->head = (c->head + 1) % c->cap; c->len--;\n\
+                 pthread_mutex_unlock(&c->mu);\n\
+             #endif\n\
+                 return v;\n\
+             }\n\
              typedef struct { const char* key; int64_t val; } swan_map_entry_t;\n\
              typedef struct { size_t len; size_t cap; swan_map_entry_t* items; } swan_map_t;\n\
              static inline int64_t swan_map_new(void) { swan_map_t* m = (swan_map_t*)calloc(1, sizeof(swan_map_t)); return (int64_t)(intptr_t)m; }\n\
@@ -678,6 +793,38 @@ impl<'a> CGen<'a> {
              #endif\n\
                  if (n < 0) { free(b); return NULL; }\n\
                  b[n] = '\\0'; return b;\n\
+             }\n\
+             static inline int64_t swan_tcp_listen(const char* host, int64_t port) {\n\
+                 swan_net_init();\n\
+                 char pbuf[16]; snprintf(pbuf, sizeof(pbuf), \"%lld\", (long long)port);\n\
+                 struct addrinfo hints = {0}, *res = NULL;\n\
+                 hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_PASSIVE;\n\
+                 if (getaddrinfo(host, pbuf, &hints, &res) != 0 || !res) return -1;\n\
+                 intptr_t fd = (intptr_t)socket(res->ai_family, res->ai_socktype, res->ai_protocol);\n\
+                 int opt = 1;\n\
+             #ifdef _WIN32\n\
+                 setsockopt((SOCKET)fd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));\n\
+                 if (fd < 0 || bind((SOCKET)fd, res->ai_addr, (int)res->ai_addrlen) != 0 || listen((SOCKET)fd, 16) != 0) {\n\
+                     if (fd >= 0) closesocket((SOCKET)fd);\n\
+                     freeaddrinfo(res); return -1;\n\
+                 }\n\
+             #else\n\
+                 setsockopt((int)fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));\n\
+                 if (fd < 0 || bind((int)fd, res->ai_addr, res->ai_addrlen) != 0 || listen((int)fd, 16) != 0) {\n\
+                     if (fd >= 0) close((int)fd);\n\
+                     freeaddrinfo(res); return -1;\n\
+                 }\n\
+             #endif\n\
+                 freeaddrinfo(res); return (int64_t)fd;\n\
+             }\n\
+             static inline int64_t swan_tcp_accept(int64_t fd) {\n\
+             #ifdef _WIN32\n\
+                 SOCKET c = accept((SOCKET)fd, NULL, NULL);\n\
+                 return (c == INVALID_SOCKET) ? -1 : (int64_t)c;\n\
+             #else\n\
+                 int c = accept((int)fd, NULL, NULL);\n\
+                 return (c < 0) ? -1 : (int64_t)c;\n\
+             #endif\n\
              }\n\
              static inline void swan_tcp_close(int64_t fd) {\n\
              #ifdef _WIN32\n\
@@ -1528,6 +1675,176 @@ impl<'a> CGen<'a> {
                 );
                 Ok(format!("{}.data.v{}.f0", tmp, ok_tag))
             }
+            ExprKind::IfLet {
+                pattern,
+                expr: scrutinee,
+                then_block,
+                else_branch,
+            } => {
+                let scr_ty = self.tc.node_types[&scrutinee.id];
+                let res_ty = self.tc.node_types[&expr.id];
+                let res_cty = self.c_type(res_ty);
+                let scr_val = self.emit_expr(scrutinee, out, depth)?;
+                let scr_tmp = self.next_tmp();
+                let scr_cty = self.c_type(scr_ty);
+                let _ = writeln!(out, "{}{} {} = {};", ind, scr_cty, scr_tmp, scr_val);
+                let res_tmp = self.next_tmp();
+                let _ = writeln!(out, "{}{} {} = {{0}};", ind, res_cty, res_tmp);
+                let cond = self.pattern_cond(pattern, &scr_tmp, scr_ty);
+                let _ = writeln!(out, "{}if ({}) {{", ind, cond);
+                self.emit_pattern_bindings(pattern, &scr_tmp, scr_ty, out, depth + 1);
+                if let Some(tv) = self.emit_block(then_block, out, depth + 1)?
+                    && res_ty != self.tc.types.unit
+                    && res_ty != self.tc.types.never
+                {
+                    let _ = writeln!(out, "{}    {} = {};", ind, res_tmp, tv);
+                }
+                if let Some(eb) = else_branch {
+                    let _ = writeln!(out, "{}}} else {{", ind);
+                    match eb {
+                        ElseBranch::Block(b) => {
+                            if let Some(ev) = self.emit_block(b, out, depth + 1)?
+                                && res_ty != self.tc.types.unit
+                                && res_ty != self.tc.types.never
+                            {
+                                let _ = writeln!(out, "{}    {} = {};", ind, res_tmp, ev);
+                            }
+                        }
+                        ElseBranch::If(e) => {
+                            let ev = self.emit_expr(e, out, depth + 1)?;
+                            if res_ty != self.tc.types.unit && res_ty != self.tc.types.never {
+                                let _ = writeln!(out, "{}    {} = {};", ind, res_tmp, ev);
+                            }
+                        }
+                    }
+                }
+                let _ = writeln!(out, "{}}}", ind);
+                Ok(res_tmp)
+            }
+            ExprKind::Unsafe(b) => {
+                let ty = self.tc.node_types[&expr.id];
+                let tv = self.emit_block(b, out, depth)?;
+                if ty != self.tc.types.unit && ty != self.tc.types.never {
+                    Ok(tv.unwrap_or_else(|| "SWAN_UNIT".to_owned()))
+                } else {
+                    Ok("SWAN_UNIT".to_owned())
+                }
+            }
+            ExprKind::Async(b) => {
+                let fut_ty = self.tc.node_types[&expr.id];
+                let fut_c = self.c_type(fut_ty);
+                let Type::Future(inner) = self.effective_type(fut_ty) else {
+                    return Err("error: async block does not have Future type\n".to_owned());
+                };
+                let inner_c = self.c_type(inner);
+                let mut bound = HashSet::new();
+                let mut seen = HashSet::new();
+                let mut captures = Vec::new();
+                self.walk_block_captures(b, &mut bound, &mut seen, &mut captures);
+
+                let fid = self.next_tramp();
+                let ctx_name = format!("swan_async_ctx_{}", fid);
+                let worker_name = format!("swan_async_worker_{}", fid);
+                let join_name = format!("swan_async_join_{}", fid);
+
+                let mut cap_fields = String::new();
+                for (idx, cap_def) in captures.iter().enumerate() {
+                    let cap_ty = self.tc.def_types[cap_def];
+                    let cap_c = self.c_type(cap_ty);
+                    let _ = write!(cap_fields, "{} f{}; ", cap_c, idx);
+                }
+                let _ = writeln!(
+                    self.type_defs,
+                    "typedef struct {{\n    {}\n#ifdef _WIN32\n    void* _th;\n#else\n    pthread_t _th;\n#endif\n    {} _res;\n}} {};",
+                    cap_fields, inner_c, ctx_name
+                );
+
+                let mut worker_body = String::new();
+                let _ = writeln!(
+                    worker_body,
+                    "#ifdef _WIN32\nstatic DWORD WINAPI {}(LPVOID _raw) {{\n#else\nstatic void* {}(void* _raw) {{\n#endif",
+                    worker_name, worker_name
+                );
+                let _ = writeln!(worker_body, "    {}* _ctx = ({}*)_raw;", ctx_name, ctx_name);
+                for (idx, cap_def) in captures.iter().enumerate() {
+                    let cap_ty = self.tc.def_types[cap_def];
+                    let cap_c = self.c_type(cap_ty);
+                    let _ = writeln!(
+                        worker_body,
+                        "    {} {} = _ctx->f{};",
+                        cap_c,
+                        self.var_c_name(*cap_def),
+                        idx
+                    );
+                }
+                if let Some(bv) = self.emit_block(b, &mut worker_body, 1)?
+                    && inner != self.tc.types.unit
+                    && inner != self.tc.types.never
+                {
+                    let _ = writeln!(worker_body, "    _ctx->_res = {};", bv);
+                }
+                let _ = writeln!(worker_body, "    return 0;\n}}");
+                self.fn_defs.push_str(&worker_body);
+                self.fn_defs.push('\n');
+
+                let _ = writeln!(
+                    self.fn_decls,
+                    "static {} {}(void* _raw);",
+                    inner_c, join_name
+                );
+                let _ = writeln!(
+                    self.fn_defs,
+                    "static {} {}(void* _raw) {{\n    {}* _ctx = ({}*)_raw;\n#ifdef _WIN32\n    WaitForSingleObject((HANDLE)_ctx->_th, INFINITE);\n    CloseHandle((HANDLE)_ctx->_th);\n#else\n    pthread_join(_ctx->_th, NULL);\n#endif\n    {} _r = _ctx->_res;\n    free(_ctx);\n    return _r;\n}}\n",
+                    inner_c, join_name, ctx_name, ctx_name, inner_c
+                );
+
+                let ctx_tmp = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "{}{}* {} = ({}*)calloc(1, sizeof({}));",
+                    ind, ctx_name, ctx_tmp, ctx_name, ctx_name
+                );
+                for (idx, cap_def) in captures.iter().enumerate() {
+                    let _ = writeln!(
+                        out,
+                        "{}{}->f{} = {};",
+                        ind,
+                        ctx_tmp,
+                        idx,
+                        self.var_c_name(*cap_def)
+                    );
+                }
+                let _ = writeln!(
+                    out,
+                    "{}#ifdef _WIN32\n{}    {}->_th = (void*)CreateThread(NULL, 0, {}, {}, 0, NULL);\n{}#else\n{}    pthread_create(&{}->_th, NULL, {}, {});\n{}#endif",
+                    ind,
+                    ind,
+                    ctx_tmp,
+                    worker_name,
+                    ctx_tmp,
+                    ind,
+                    ind,
+                    ctx_tmp,
+                    worker_name,
+                    ctx_tmp,
+                    ind
+                );
+                let fut_tmp = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{ {}, {} }};",
+                    ind, fut_c, fut_tmp, ctx_tmp, join_name
+                );
+                Ok(fut_tmp)
+            }
+            ExprKind::Await(inner) => {
+                let fv = self.emit_expr(inner, out, depth)?;
+                let ftmp = self.next_tmp();
+                let fty = self.tc.node_types[&inner.id];
+                let fc = self.c_type(fty);
+                let _ = writeln!(out, "{}{} {} = {};", ind, fc, ftmp, fv);
+                Ok(format!("{}.join({}.ctx)", ftmp, ftmp))
+            }
             ExprKind::Block(b) => {
                 let ty = self.tc.node_types[&expr.id];
                 let tv = self.emit_block(b, out, depth)?;
@@ -1897,6 +2214,167 @@ impl<'a> CGen<'a> {
                     );
                     return Ok(tmp);
                 }
+                (Type::Array(_), "map") => {
+                    let arr_c = self.c_type(obj_ty);
+                    let ov = self.emit_expr(object, out, depth)?;
+                    let arr_tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, arr_c, arr_tmp, ov);
+                    let f_ty = self.tc.node_types[&args[0].id];
+                    let f_c = self.c_type(f_ty);
+                    let fv = self.emit_expr(&args[0], out, depth)?;
+                    let f_tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, f_c, f_tmp, fv);
+                    let res_ty = self.tc.node_types[&call_expr.id];
+                    let res_c = self.c_type(res_ty);
+                    let res_tmp = self.next_tmp();
+                    let idx_tmp = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {{0}};\n{}for (size_t {} = 0; {} < {}.len; {}++) {{ {}_push(&{}, {}.fn({}.env, {}.data[{}])); }}",
+                        ind,
+                        res_c,
+                        res_tmp,
+                        ind,
+                        idx_tmp,
+                        idx_tmp,
+                        arr_tmp,
+                        idx_tmp,
+                        res_c,
+                        res_tmp,
+                        f_tmp,
+                        f_tmp,
+                        arr_tmp,
+                        idx_tmp
+                    );
+                    return Ok(res_tmp);
+                }
+                (Type::Array(_), "filter") => {
+                    let arr_c = self.c_type(obj_ty);
+                    let ov = self.emit_expr(object, out, depth)?;
+                    let arr_tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, arr_c, arr_tmp, ov);
+                    let f_ty = self.tc.node_types[&args[0].id];
+                    let f_c = self.c_type(f_ty);
+                    let fv = self.emit_expr(&args[0], out, depth)?;
+                    let f_tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, f_c, f_tmp, fv);
+                    let res_tmp = self.next_tmp();
+                    let idx_tmp = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {{0}};\n{}for (size_t {} = 0; {} < {}.len; {}++) {{ if ({}.fn({}.env, {}.data[{}])) {{ {}_push(&{}, {}.data[{}]); }} }}",
+                        ind,
+                        arr_c,
+                        res_tmp,
+                        ind,
+                        idx_tmp,
+                        idx_tmp,
+                        arr_tmp,
+                        idx_tmp,
+                        f_tmp,
+                        f_tmp,
+                        arr_tmp,
+                        idx_tmp,
+                        arr_c,
+                        res_tmp,
+                        arr_tmp,
+                        idx_tmp
+                    );
+                    return Ok(res_tmp);
+                }
+                (Type::Array(_), "reduce") => {
+                    let arr_c = self.c_type(obj_ty);
+                    let ov = self.emit_expr(object, out, depth)?;
+                    let arr_tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, arr_c, arr_tmp, ov);
+                    let acc_ty = self.tc.node_types[&call_expr.id];
+                    let acc_c = self.c_type(acc_ty);
+                    let init_v = self.emit_expr(&args[0], out, depth)?;
+                    let acc_tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, acc_c, acc_tmp, init_v);
+                    let f_ty = self.tc.node_types[&args[1].id];
+                    let f_c = self.c_type(f_ty);
+                    let fv = self.emit_expr(&args[1], out, depth)?;
+                    let f_tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, f_c, f_tmp, fv);
+                    let idx_tmp = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "{}for (size_t {} = 0; {} < {}.len; {}++) {{ {} = {}.fn({}.env, {}, {}.data[{}]); }}",
+                        ind,
+                        idx_tmp,
+                        idx_tmp,
+                        arr_tmp,
+                        idx_tmp,
+                        acc_tmp,
+                        f_tmp,
+                        f_tmp,
+                        acc_tmp,
+                        arr_tmp,
+                        idx_tmp
+                    );
+                    return Ok(acc_tmp);
+                }
+                (Type::Array(_), "any") => {
+                    let arr_c = self.c_type(obj_ty);
+                    let ov = self.emit_expr(object, out, depth)?;
+                    let arr_tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, arr_c, arr_tmp, ov);
+                    let f_ty = self.tc.node_types[&args[0].id];
+                    let f_c = self.c_type(f_ty);
+                    let fv = self.emit_expr(&args[0], out, depth)?;
+                    let f_tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, f_c, f_tmp, fv);
+                    let res_tmp = self.next_tmp();
+                    let idx_tmp = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "{}bool {} = false;\n{}for (size_t {} = 0; {} < {}.len; {}++) {{ if ({}.fn({}.env, {}.data[{}])) {{ {} = true; break; }} }}",
+                        ind,
+                        res_tmp,
+                        ind,
+                        idx_tmp,
+                        idx_tmp,
+                        arr_tmp,
+                        idx_tmp,
+                        f_tmp,
+                        f_tmp,
+                        arr_tmp,
+                        idx_tmp,
+                        res_tmp
+                    );
+                    return Ok(res_tmp);
+                }
+                (Type::Array(_), "all") => {
+                    let arr_c = self.c_type(obj_ty);
+                    let ov = self.emit_expr(object, out, depth)?;
+                    let arr_tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, arr_c, arr_tmp, ov);
+                    let f_ty = self.tc.node_types[&args[0].id];
+                    let f_c = self.c_type(f_ty);
+                    let fv = self.emit_expr(&args[0], out, depth)?;
+                    let f_tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, f_c, f_tmp, fv);
+                    let res_tmp = self.next_tmp();
+                    let idx_tmp = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "{}bool {} = true;\n{}for (size_t {} = 0; {} < {}.len; {}++) {{ if (!{}.fn({}.env, {}.data[{}])) {{ {} = false; break; }} }}",
+                        ind,
+                        res_tmp,
+                        ind,
+                        idx_tmp,
+                        idx_tmp,
+                        arr_tmp,
+                        idx_tmp,
+                        f_tmp,
+                        f_tmp,
+                        arr_tmp,
+                        idx_tmp,
+                        res_tmp
+                    );
+                    return Ok(res_tmp);
+                }
                 (Type::Int, "to_float") => {
                     let ov = self.emit_expr(object, out, depth)?;
                     return Ok(format!("((double)({}))", ov));
@@ -2189,6 +2667,40 @@ impl<'a> CGen<'a> {
                 Ok(format!("swan_std_sync_spawn({}.fn, {}.env)", tmp, tmp))
             }
             ("sync", "join") => Ok(format!("swan_std_sync_join({})", c_args[0])),
+            ("sync", "chan_new") => Ok("swan_chan_new()".to_owned()),
+            ("sync", "chan_send") => {
+                let _ = writeln!(out, "{}swan_chan_send({}, {});", ind, c_args[0], c_args[1]);
+                Ok("SWAN_UNIT".to_owned())
+            }
+            ("sync", "chan_recv") => Ok(format!("swan_chan_recv({})", c_args[0])),
+            ("sync", "mutex_new") => Ok(format!("swan_mutex_new({})", c_args[0])),
+            ("sync", "mutex_lock_get") => Ok(format!("swan_mutex_lock_get({})", c_args[0])),
+            ("sync", "mutex_set_unlock") => {
+                let _ = writeln!(
+                    out,
+                    "{}swan_mutex_set_unlock({}, {});",
+                    ind, c_args[0], c_args[1]
+                );
+                Ok("SWAN_UNIT".to_owned())
+            }
+            ("mem", "box_new") => Ok(format!("swan_box_new({})", c_args[0])),
+            ("mem", "box_get") => Ok(format!("swan_box_get({})", c_args[0])),
+            ("mem", "box_set") => {
+                let _ = writeln!(out, "{}swan_box_set({}, {});", ind, c_args[0], c_args[1]);
+                Ok("SWAN_UNIT".to_owned())
+            }
+            ("mem", "box_free") => {
+                let _ = writeln!(out, "{}swan_box_free({});", ind, c_args[0]);
+                Ok("SWAN_UNIT".to_owned())
+            }
+            ("mem", "rc_new") => Ok(format!("swan_rc_new({})", c_args[0])),
+            ("mem", "rc_clone") => Ok(format!("swan_rc_clone({})", c_args[0])),
+            ("mem", "rc_get") => Ok(format!("swan_rc_get({})", c_args[0])),
+            ("mem", "rc_count") => Ok(format!("swan_rc_count({})", c_args[0])),
+            ("mem", "rc_drop") => {
+                let _ = writeln!(out, "{}swan_rc_drop({});", ind, c_args[0]);
+                Ok("SWAN_UNIT".to_owned())
+            }
             ("collections", "map_new") => Ok("swan_map_new()".to_owned()),
             ("collections", "map_set") => {
                 let _ = writeln!(
@@ -2337,6 +2849,60 @@ impl<'a> CGen<'a> {
                 let _ = writeln!(
                     out,
                     "{}{} {} = {{0}}; {{ int _rc = system({}); if (_rc != -1) {{ {}.tag = {}; {}.data.v{}.f0 = (int64_t)_rc; }} else {{ {}.tag = {}; {}.data.v{}.f0 = \"exec failed\"; }} }}",
+                    ind, cty, tmp, c_args[0], tmp, ok_tag, tmp, ok_tag, tmp, err_tag, tmp, err_tag
+                );
+                Ok(tmp)
+            }
+            ("net", "tcp_listen") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let res_def = self.resolution.result_def.expect("Result");
+                let vars = &self.tc.enum_variants[&res_def];
+                let ok_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Ok")
+                    .unwrap_or(0);
+                let err_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Err")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ int64_t _fd = swan_tcp_listen({}, {}); if (_fd >= 0) {{ {}.tag = {}; {}.data.v{}.f0 = _fd; }} else {{ {}.tag = {}; {}.data.v{}.f0 = \"tcp_listen failed\"; }} }}",
+                    ind,
+                    cty,
+                    tmp,
+                    c_args[0],
+                    c_args[1],
+                    tmp,
+                    ok_tag,
+                    tmp,
+                    ok_tag,
+                    tmp,
+                    err_tag,
+                    tmp,
+                    err_tag
+                );
+                Ok(tmp)
+            }
+            ("net", "tcp_accept") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let res_def = self.resolution.result_def.expect("Result");
+                let vars = &self.tc.enum_variants[&res_def];
+                let ok_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Ok")
+                    .unwrap_or(0);
+                let err_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Err")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ int64_t _fd = swan_tcp_accept({}); if (_fd >= 0) {{ {}.tag = {}; {}.data.v{}.f0 = _fd; }} else {{ {}.tag = {}; {}.data.v{}.f0 = \"tcp_accept failed\"; }} }}",
                     ind, cty, tmp, c_args[0], tmp, ok_tag, tmp, ok_tag, tmp, err_tag, tmp, err_tag
                 );
                 Ok(tmp)
@@ -2823,7 +3389,26 @@ impl<'a> CGen<'a> {
                     self.walk_expr_captures(&arm.body, bound, seen, captures);
                 }
             }
-            ExprKind::Block(b) => self.walk_block_captures(b, bound, seen, captures),
+            ExprKind::IfLet {
+                pattern,
+                expr: scrutinee,
+                then_block,
+                else_branch,
+            } => {
+                self.walk_expr_captures(scrutinee, bound, seen, captures);
+                Self::collect_pattern_defs(pattern, self.resolution, bound);
+                self.walk_block_captures(then_block, bound, seen, captures);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.walk_block_captures(b, bound, seen, captures),
+                        ElseBranch::If(e) => self.walk_expr_captures(e, bound, seen, captures),
+                    }
+                }
+            }
+            ExprKind::Unsafe(b) | ExprKind::Async(b) | ExprKind::Block(b) => {
+                self.walk_block_captures(b, bound, seen, captures)
+            }
+            ExprKind::Await(inner) => self.walk_expr_captures(inner, bound, seen, captures),
             ExprKind::Closure {
                 params: inner_params,
                 body: inner_body,

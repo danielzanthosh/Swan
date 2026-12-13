@@ -27,6 +27,7 @@ pub enum Type {
     TypeParam(Symbol),
     Function { params: Vec<TypeId>, ret: TypeId },
     Ref { mutable: bool, inner: TypeId },
+    Future(TypeId),
     Error,
 }
 
@@ -148,6 +149,7 @@ impl TypeTable {
                     format!("&{}", self.format(*inner, resolution, interner))
                 }
             }
+            Type::Future(inner) => format!("Future<{}>", self.format(*inner, resolution, interner)),
         }
     }
 }
@@ -686,7 +688,7 @@ impl<'a> TypeChecker<'a> {
             _ => self.types.unit,
         };
         self.current_ret = ret_ty;
-        let body_ty = self.check_block(&func.body);
+        let body_ty = self.check_block_with_hint(&func.body, Some(ret_ty));
         self.active_type_params = prev_active;
         self.active_bounds = prev_bounds;
         if self.unify(ret_ty, body_ty).is_none() {
@@ -710,6 +712,10 @@ impl<'a> TypeChecker<'a> {
     }
 
     fn check_block(&mut self, block: &Block) -> TypeId {
+        self.check_block_with_hint(block, None)
+    }
+
+    fn check_block_with_hint(&mut self, block: &Block, hint: Option<TypeId>) -> TypeId {
         let mut diverged = false;
         for stmt in &block.stmts {
             let sty = self.check_stmt(stmt);
@@ -718,7 +724,7 @@ impl<'a> TypeChecker<'a> {
             }
         }
         let res = if let Some(tail) = &block.tail {
-            let tty = self.check_expr(tail);
+            let tty = self.check_expr_with_hint(tail, hint);
             if diverged { self.types.never } else { tty }
         } else if diverged {
             self.types.never
@@ -1157,10 +1163,11 @@ impl<'a> TypeChecker<'a> {
                         cond.span,
                     ));
                 }
-                let then_ty = self.check_block(then_block);
+                let then_ty = self.check_block_with_hint(then_block, hint);
+                let else_hint = hint.or(Some(then_ty));
                 match else_branch {
                     Some(ElseBranch::Block(eb)) => {
-                        let else_ty = self.check_block(eb);
+                        let else_ty = self.check_block_with_hint(eb, else_hint);
                         match self.unify(then_ty, else_ty) {
                             Some(t) => t,
                             None => {
@@ -1178,7 +1185,7 @@ impl<'a> TypeChecker<'a> {
                         }
                     }
                     Some(ElseBranch::If(eif)) => {
-                        let else_ty = self.check_expr(eif);
+                        let else_ty = self.check_expr_with_hint(eif, else_hint);
                         match self.unify(then_ty, else_ty) {
                             Some(t) => t,
                             None => {
@@ -1213,7 +1220,75 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
             }
-            ExprKind::Block(b) => self.check_block(b),
+            ExprKind::IfLet {
+                pattern,
+                expr: scrut,
+                then_block,
+                else_branch,
+            } => {
+                let scr_ty = self.check_expr(scrut);
+                self.check_pattern(pattern, scr_ty);
+                let then_ty = self.check_block(then_block);
+                match else_branch {
+                    Some(eb) => {
+                        let else_ty = match eb {
+                            ElseBranch::Block(b) => self.check_block(b),
+                            ElseBranch::If(e) => self.check_expr(e),
+                        };
+                        match self.unify(then_ty, else_ty) {
+                            Some(t) => t,
+                            None => {
+                                self.diags.push(Diagnostic::error(
+                                    "E0308",
+                                    format!(
+                                        "`if let` and `else` have incompatible types: `{}` vs `{}`",
+                                        self.fmt_ty(then_ty),
+                                        self.fmt_ty(else_ty)
+                                    ),
+                                    expr.span,
+                                ));
+                                self.types.error
+                            }
+                        }
+                    }
+                    None => {
+                        if then_ty != self.types.unit
+                            && then_ty != self.types.never
+                            && then_ty != self.types.error
+                        {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "`if let` without `else` must evaluate to `Unit`, found `{}`",
+                                    self.fmt_ty(then_ty)
+                                ),
+                                expr.span,
+                            ));
+                        }
+                        self.types.unit
+                    }
+                }
+            }
+            ExprKind::Block(b) | ExprKind::Unsafe(b) => self.check_block_with_hint(b, hint),
+            ExprKind::Async(b) => {
+                let inner = self.check_block(b);
+                self.types.alloc(Type::Future(inner))
+            }
+            ExprKind::Await(inner) => {
+                let fty = self.check_expr(inner);
+                if fty == self.types.error {
+                    self.types.error
+                } else if let Type::Future(out_ty) = self.types.get(fty).clone() {
+                    out_ty
+                } else {
+                    self.diags.push(Diagnostic::error(
+                        "E0308",
+                        format!("`await` requires a `Future`, found `{}`", self.fmt_ty(fty)),
+                        expr.span,
+                    ));
+                    self.types.error
+                }
+            }
         };
         self.node_types.insert(expr.id, ty);
         ty
@@ -1871,6 +1946,140 @@ impl<'a> TypeChecker<'a> {
         hint: Option<TypeId>,
         span: Span,
     ) -> TypeId {
+        // Handle array iterator methods before eager arg checking so closures receive element type hints.
+        if let ExprKind::FieldAccess { object, field, .. } = &callee.kind {
+            let method_name = self.interner.resolve(*field);
+            if matches!(method_name, "map" | "filter" | "reduce" | "any" | "all") {
+                let obj_ty = self.check_expr(object);
+                if let Type::Array(elem) = self.types.get(obj_ty).clone() {
+                    match method_name {
+                        "map" => {
+                            if args.len() != 1 {
+                                self.diags.push(Diagnostic::error(
+                                    "E0308",
+                                    format!("`map` expects 1 argument, found {}", args.len()),
+                                    span,
+                                ));
+                                return self.types.error;
+                            }
+                            let fn_hint = self.types.alloc(Type::Function {
+                                params: vec![elem],
+                                ret: self.types.error,
+                            });
+                            let f_ty = self.check_expr_with_hint(&args[0], Some(fn_hint));
+                            if let Type::Function { params, ret } = self.types.get(f_ty).clone() {
+                                if params.len() != 1 || self.unify(params[0], elem).is_none() {
+                                    self.diags.push(Diagnostic::error(
+                                        "E0308",
+                                        format!("`map` closure must take `{}`", self.fmt_ty(elem)),
+                                        args[0].span,
+                                    ));
+                                    return self.types.error;
+                                }
+                                return self.types.alloc(Type::Array(ret));
+                            }
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                "`map` expects a function argument",
+                                args[0].span,
+                            ));
+                            return self.types.error;
+                        }
+                        "filter" | "any" | "all" => {
+                            if args.len() != 1 {
+                                self.diags.push(Diagnostic::error(
+                                    "E0308",
+                                    format!(
+                                        "`{}` expects 1 argument, found {}",
+                                        method_name,
+                                        args.len()
+                                    ),
+                                    span,
+                                ));
+                                return self.types.error;
+                            }
+                            let fn_hint = self.types.alloc(Type::Function {
+                                params: vec![elem],
+                                ret: self.types.bool,
+                            });
+                            let f_ty = self.check_expr_with_hint(&args[0], Some(fn_hint));
+                            if let Type::Function { params, ret } = self.types.get(f_ty).clone() {
+                                if params.len() != 1
+                                    || self.unify(params[0], elem).is_none()
+                                    || self.unify(ret, self.types.bool).is_none()
+                                {
+                                    self.diags.push(Diagnostic::error(
+                                        "E0308",
+                                        format!(
+                                            "`{}` closure must have type `({}) -> Bool`",
+                                            method_name,
+                                            self.fmt_ty(elem)
+                                        ),
+                                        args[0].span,
+                                    ));
+                                    return self.types.error;
+                                }
+                                return if method_name == "filter" {
+                                    obj_ty
+                                } else {
+                                    self.types.bool
+                                };
+                            }
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`{}` expects a predicate function argument", method_name),
+                                args[0].span,
+                            ));
+                            return self.types.error;
+                        }
+                        "reduce" => {
+                            if args.len() != 2 {
+                                self.diags.push(Diagnostic::error(
+                                    "E0308",
+                                    format!("`reduce` expects 2 arguments, found {}", args.len()),
+                                    span,
+                                ));
+                                return self.types.error;
+                            }
+                            let acc_ty = self.check_expr(&args[0]);
+                            let fn_hint = self.types.alloc(Type::Function {
+                                params: vec![acc_ty, elem],
+                                ret: acc_ty,
+                            });
+                            let f_ty = self.check_expr_with_hint(&args[1], Some(fn_hint));
+                            if let Type::Function { params, ret } = self.types.get(f_ty).clone() {
+                                if params.len() != 2
+                                    || self.unify(params[0], acc_ty).is_none()
+                                    || self.unify(params[1], elem).is_none()
+                                    || self.unify(ret, acc_ty).is_none()
+                                {
+                                    self.diags.push(Diagnostic::error(
+                                        "E0308",
+                                        format!(
+                                            "`reduce` closure must have type `({}, {}) -> {}`",
+                                            self.fmt_ty(acc_ty),
+                                            self.fmt_ty(elem),
+                                            self.fmt_ty(acc_ty)
+                                        ),
+                                        args[1].span,
+                                    ));
+                                    return self.types.error;
+                                }
+                                return acc_ty;
+                            }
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                "`reduce` expects a function as its second argument",
+                                args[1].span,
+                            ));
+                            return self.types.error;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
         let arg_tys: Vec<TypeId> = args.iter().map(|a| self.check_expr(a)).collect();
 
         // Method call: `receiver.method(args...)`
@@ -2334,6 +2543,7 @@ impl<'a> TypeChecker<'a> {
                 }
             }
             (Type::Array(pa), Type::Array(ca)) => self.infer_subst(pa, ca, subst),
+            (Type::Future(pf), Type::Future(cf)) => self.infer_subst(pf, cf, subst),
             (
                 Type::Ref {
                     mutable: pm,
@@ -2391,6 +2601,10 @@ impl<'a> TypeChecker<'a> {
             Type::Array(e) => {
                 let se = self.substitute(e, subst);
                 self.types.alloc(Type::Array(se))
+            }
+            Type::Future(e) => {
+                let se = self.substitute(e, subst);
+                self.types.alloc(Type::Future(se))
             }
             Type::Ref { mutable, inner } => {
                 let si = self.substitute(inner, subst);
@@ -2518,7 +2732,8 @@ impl<'a> TypeChecker<'a> {
             }
             ptys.push(pty);
         }
-        let ret_hint = hint_parts.map(|(_, r)| r);
+        let ret_hint =
+            hint_parts.and_then(|(_, r)| if r == self.types.error { None } else { Some(r) });
         let rty = self.check_expr_with_hint(body, ret_hint);
         self.types.alloc(Type::Function {
             params: ptys,

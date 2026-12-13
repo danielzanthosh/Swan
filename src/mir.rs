@@ -631,7 +631,33 @@ impl<'a> MirBuilder<'a> {
                 self.set_terminator(bb, Terminator::Goto(join_bb));
                 join_bb
             }
-            ExprKind::Block(b) => self.lower_block(b, bb, is_move),
+            ExprKind::IfLet {
+                expr: scrut,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                bb = self.lower_expr(scrut, bb, false);
+                let then_bb = self.new_block();
+                let else_bb = self.new_block();
+                let join_bb = self.new_block();
+                self.set_terminator(bb, Terminator::Branch { then_bb, else_bb });
+
+                let then_end = self.lower_block(then_block, then_bb, is_move);
+                self.set_terminator(then_end, Terminator::Goto(join_bb));
+
+                let else_end = match else_branch {
+                    Some(ElseBranch::Block(b)) => self.lower_block(b, else_bb, is_move),
+                    Some(ElseBranch::If(e)) => self.lower_expr(e, else_bb, is_move),
+                    None => else_bb,
+                };
+                self.set_terminator(else_end, Terminator::Goto(join_bb));
+                join_bb
+            }
+            ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Async(b) => {
+                self.lower_block(b, bb, is_move)
+            }
+            ExprKind::Await(inner) => self.lower_expr(inner, bb, false),
             ExprKind::Literal(_) | ExprKind::Closure { .. } => bb,
         }
     }

@@ -1031,7 +1031,35 @@ fn find_in_expr(expr: &Expr, offset: u32) -> Option<AstHit<'_>> {
             }
             Some(AstHit::Expr(expr))
         }
-        ExprKind::Block(b) => find_in_block(b, offset).or(Some(AstHit::Expr(expr))),
+        ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Async(b) => {
+            find_in_block(b, offset).or(Some(AstHit::Expr(expr)))
+        }
+        ExprKind::Await(inner) if span_contains(inner.span, offset) => find_in_expr(inner, offset),
+        ExprKind::IfLet {
+            expr: scrut,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            if span_contains(scrut.span, offset) {
+                return find_in_expr(scrut, offset);
+            }
+            if span_contains(then_block.span, offset) {
+                return find_in_block(then_block, offset);
+            }
+            if let Some(eb) = else_branch {
+                match eb {
+                    ElseBranch::Block(b) if span_contains(b.span, offset) => {
+                        return find_in_block(b, offset);
+                    }
+                    ElseBranch::If(e) if span_contains(e.span, offset) => {
+                        return find_in_expr(e, offset);
+                    }
+                    _ => {}
+                }
+            }
+            Some(AstHit::Expr(expr))
+        }
         _ => Some(AstHit::Expr(expr)),
     }
 }
@@ -1695,7 +1723,26 @@ fn collect_expr_tokens(
                 }
             }
         }
-        ExprKind::Block(b) => collect_block_tokens(b, doc, file, out),
+        ExprKind::IfLet {
+            pattern,
+            expr: scrut,
+            then_block,
+            else_branch,
+        } => {
+            collect_expr_tokens(scrut, false, doc, file, out);
+            collect_pattern_tokens(pattern, doc, file, out);
+            collect_block_tokens(then_block, doc, file, out);
+            if let Some(eb) = else_branch {
+                match eb {
+                    ElseBranch::Block(b) => collect_block_tokens(b, doc, file, out),
+                    ElseBranch::If(e) => collect_expr_tokens(e, false, doc, file, out),
+                }
+            }
+        }
+        ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Async(b) => {
+            collect_block_tokens(b, doc, file, out);
+        }
+        ExprKind::Await(inner) => collect_expr_tokens(inner, false, doc, file, out),
         ExprKind::Literal(_) => {}
     }
 }

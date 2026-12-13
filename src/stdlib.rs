@@ -288,6 +288,99 @@ const SYNC_FNS: &[StdFnSig] = &[
         params: &[StdType::Int],
         ret: StdType::Int,
     },
+    StdFnSig {
+        module: "sync",
+        name: "chan_new",
+        params: &[],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "sync",
+        name: "chan_send",
+        params: &[StdType::Int, StdType::Int],
+        ret: StdType::Unit,
+    },
+    StdFnSig {
+        module: "sync",
+        name: "chan_recv",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "sync",
+        name: "mutex_new",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "sync",
+        name: "mutex_lock_get",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "sync",
+        name: "mutex_set_unlock",
+        params: &[StdType::Int, StdType::Int],
+        ret: StdType::Unit,
+    },
+];
+
+const MEM_FNS: &[StdFnSig] = &[
+    StdFnSig {
+        module: "mem",
+        name: "box_new",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "mem",
+        name: "box_get",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "mem",
+        name: "box_set",
+        params: &[StdType::Int, StdType::Int],
+        ret: StdType::Unit,
+    },
+    StdFnSig {
+        module: "mem",
+        name: "box_free",
+        params: &[StdType::Int],
+        ret: StdType::Unit,
+    },
+    StdFnSig {
+        module: "mem",
+        name: "rc_new",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "mem",
+        name: "rc_clone",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "mem",
+        name: "rc_get",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "mem",
+        name: "rc_count",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "mem",
+        name: "rc_drop",
+        params: &[StdType::Int],
+        ret: StdType::Unit,
+    },
 ];
 
 const COLLECTIONS_FNS: &[StdFnSig] = &[
@@ -367,6 +460,18 @@ const NET_FNS: &[StdFnSig] = &[
         params: &[StdType::Int],
         ret: StdType::Unit,
     },
+    StdFnSig {
+        module: "net",
+        name: "tcp_listen",
+        params: &[StdType::String, StdType::Int],
+        ret: StdType::ResultInt,
+    },
+    StdFnSig {
+        module: "net",
+        name: "tcp_accept",
+        params: &[StdType::Int],
+        ret: StdType::ResultInt,
+    },
 ];
 
 pub fn module_functions(module_name: &str) -> Option<&'static [StdFnSig]> {
@@ -378,6 +483,7 @@ pub fn module_functions(module_name: &str) -> Option<&'static [StdFnSig]> {
         "env" => Some(ENV_FNS),
         "time" => Some(TIME_FNS),
         "sync" => Some(SYNC_FNS),
+        "mem" => Some(MEM_FNS),
         "collections" => Some(COLLECTIONS_FNS),
         "process" => Some(PROCESS_FNS),
         "net" => Some(NET_FNS),

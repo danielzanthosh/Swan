@@ -310,7 +310,16 @@ pub enum ExprKind {
         then_block: Block,
         else_branch: Option<ElseBranch>,
     },
+    IfLet {
+        pattern: Pattern,
+        expr: Box<Expr>,
+        then_block: Block,
+        else_branch: Option<ElseBranch>,
+    },
     Block(Block),
+    Unsafe(Block),
+    Async(Block),
+    Await(Box<Expr>),
 }
 
 #[derive(Debug, Clone)]

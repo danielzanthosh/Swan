@@ -1338,6 +1338,36 @@ impl<'a> Parser<'a> {
             }
             TokenKind::If => self.parse_if_expr(),
             TokenKind::Match => self.parse_match_expr(),
+            TokenKind::Unsafe => {
+                let start = self.bump().span;
+                let block = self.parse_block()?;
+                let span = start.merge(block.span);
+                Some(Expr {
+                    id: self.alloc_id(),
+                    kind: ExprKind::Unsafe(block),
+                    span,
+                })
+            }
+            TokenKind::Async => {
+                let start = self.bump().span;
+                let block = self.parse_block()?;
+                let span = start.merge(block.span);
+                Some(Expr {
+                    id: self.alloc_id(),
+                    kind: ExprKind::Async(block),
+                    span,
+                })
+            }
+            TokenKind::Await => {
+                let start = self.bump().span;
+                let inner = self.parse_unary(true)?;
+                let span = start.merge(inner.span);
+                Some(Expr {
+                    id: self.alloc_id(),
+                    kind: ExprKind::Await(Box::new(inner)),
+                    span,
+                })
+            }
             TokenKind::LBrace => {
                 let block = self.parse_block()?;
                 let span = block.span;
@@ -1638,7 +1668,29 @@ impl<'a> Parser<'a> {
 
     fn parse_if_expr(&mut self) -> Option<Expr> {
         let start = self.bump().span;
-        let cond = self.parse_expr(false)?;
+        let is_let = if *self.peek_kind() == TokenKind::Let {
+            self.bump();
+            true
+        } else {
+            false
+        };
+        let (pattern, cond_or_scrut) = if is_let {
+            let pat = self.parse_pattern()?;
+            if matches!(self.peek_kind(), TokenKind::Eq | TokenKind::ColonEq) {
+                self.bump();
+            } else {
+                self.diags.push(Diagnostic::error(
+                    "E0100",
+                    "expected `=` or `:=` after pattern in `if let`",
+                    self.peek().span,
+                ));
+                return None;
+            }
+            let e = self.parse_expr(false)?;
+            (Some(pat), e)
+        } else {
+            (None, self.parse_expr(false)?)
+        };
         let then_block = self.parse_block()?;
         let mut end = then_block.span;
 
@@ -1668,13 +1720,23 @@ impl<'a> Parser<'a> {
             None
         };
 
-        Some(Expr {
-            id: self.alloc_id(),
-            kind: ExprKind::If {
-                cond: Box::new(cond),
+        let kind = if let Some(pat) = pattern {
+            ExprKind::IfLet {
+                pattern: pat,
+                expr: Box::new(cond_or_scrut),
                 then_block,
                 else_branch,
-            },
+            }
+        } else {
+            ExprKind::If {
+                cond: Box::new(cond_or_scrut),
+                then_block,
+                else_branch,
+            }
+        };
+        Some(Expr {
+            id: self.alloc_id(),
+            kind,
             span: start.merge(end),
         })
     }

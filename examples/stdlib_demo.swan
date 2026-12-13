@@ -1,0 +1,17 @@
+import std.math
+import std.strings
+
+main() {
+    print(math.abs(-42))
+    print(math.clamp(150, 0, 100))
+    print(math.sqrt(16.0))
+
+    raw := "  Swan Language  "
+    clean := strings.trim(raw)
+    print(strings.to_upper(clean))
+    print(strings.contains(clean, "Swan"))
+
+    parts := strings.split("a,b,c", ",")
+    print(parts.len())
+    print(strings.join(parts, "-"))
+}

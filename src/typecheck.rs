@@ -4,6 +4,7 @@ use crate::ast::*;
 use crate::diagnostics::{Diagnostic, DiagnosticBag};
 use crate::resolve::{DefId, DefKind, ResolutionMap};
 use crate::source::{Span, StringInterner, Symbol};
+use crate::stdlib::StdType;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TypeId(pub u32);
@@ -203,6 +204,38 @@ impl<'a> TypeChecker<'a> {
         self.types.format(id, self.resolution, self.interner)
     }
 
+    fn std_type_to_id(&mut self, st: StdType) -> TypeId {
+        match st {
+            StdType::Int => self.types.int,
+            StdType::Float => self.types.float,
+            StdType::Bool => self.types.bool,
+            StdType::String => self.types.string,
+            StdType::Unit => self.types.unit,
+            StdType::ArrayString => self.types.alloc(Type::Array(self.types.string)),
+            StdType::OptionString => {
+                let base = self.resolution.option_def.expect("prelude Option");
+                self.types.alloc(Type::Applied {
+                    base,
+                    args: vec![self.types.string],
+                })
+            }
+            StdType::ResultString => {
+                let base = self.resolution.result_def.expect("prelude Result");
+                self.types.alloc(Type::Applied {
+                    base,
+                    args: vec![self.types.string, self.types.string],
+                })
+            }
+            StdType::ResultUnit => {
+                let base = self.resolution.result_def.expect("prelude Result");
+                self.types.alloc(Type::Applied {
+                    base,
+                    args: vec![self.types.unit, self.types.string],
+                })
+            }
+        }
+    }
+
     fn resolve_type_expr(&mut self, ty: &TypeExpr) -> TypeId {
         match ty {
             TypeExpr::Unit { .. } => self.types.unit,
@@ -362,6 +395,17 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
                 _ => {}
+            }
+        }
+
+        // Pass 1a.5: register std builtin function types
+        for def_info in &self.resolution.defs {
+            if let DefKind::StdBuiltin { sig } = def_info.kind {
+                let params: Vec<TypeId> =
+                    sig.params.iter().map(|t| self.std_type_to_id(*t)).collect();
+                let ret = self.std_type_to_id(sig.ret);
+                let fn_ty = self.types.alloc(Type::Function { params, ret });
+                self.def_types.insert(def_info.id, fn_ty);
             }
         }
 

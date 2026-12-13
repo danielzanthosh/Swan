@@ -101,6 +101,9 @@ pub fn compile_file_to_executable(
         cmd.arg("-O0");
     }
     cmd.arg("-w").arg(&c_path).arg("-o").arg(out_exe);
+    if !cfg!(windows) {
+        cmd.arg("-lm");
+    }
 
     let output = cmd.output().map_err(|e| {
         let _ = fs::remove_file(&c_path);
@@ -318,7 +321,11 @@ impl<'a> CGen<'a> {
              #include <stdint.h>\n\
              #include <stdbool.h>\n\
              #include <string.h>\n\
-             #include <inttypes.h>\n\n\
+             #include <inttypes.h>\n\
+             #include <math.h>\n\
+             #include <ctype.h>\n\n\
+             static int swan_argc = 0;\n\
+             static char** swan_argv = NULL;\n\n\
              typedef struct { char _u; } swan_unit_t;\n\
              static const swan_unit_t SWAN_UNIT = {0};\n\
              typedef struct { int64_t start; int64_t end; bool inclusive; } swan_range_t;\n\n\
@@ -345,7 +352,58 @@ impl<'a> CGen<'a> {
                  char* r = (char*)malloc(la + lb + 1);\n\
                  memcpy(r, a, la); memcpy(r + la, b, lb); r[la + lb] = '\\0';\n\
                  return r;\n\
-             }\n\n",
+             }\n\
+             static inline int64_t swan_std_math_abs(int64_t x) { return x < 0 ? -x : x; }\n\
+             static inline int64_t swan_std_math_min(int64_t a, int64_t b) { return a < b ? a : b; }\n\
+             static inline int64_t swan_std_math_max(int64_t a, int64_t b) { return a > b ? a : b; }\n\
+             static inline int64_t swan_std_math_clamp(int64_t x, int64_t lo, int64_t hi) { return x < lo ? lo : (x > hi ? hi : x); }\n\
+             static inline const char* swan_std_strings_trim(const char* s) {\n\
+                 while (*s && isspace((unsigned char)*s)) s++;\n\
+                 size_t len = strlen(s);\n\
+                 while (len > 0 && isspace((unsigned char)s[len - 1])) len--;\n\
+                 char* out = (char*)malloc(len + 1);\n\
+                 memcpy(out, s, len); out[len] = '\\0'; return out;\n\
+             }\n\
+             static inline const char* swan_std_strings_to_upper(const char* s) {\n\
+                 size_t len = strlen(s); char* out = (char*)malloc(len + 1);\n\
+                 for (size_t i = 0; i < len; i++) out[i] = (char)toupper((unsigned char)s[i]);\n\
+                 out[len] = '\\0'; return out;\n\
+             }\n\
+             static inline const char* swan_std_strings_to_lower(const char* s) {\n\
+                 size_t len = strlen(s); char* out = (char*)malloc(len + 1);\n\
+                 for (size_t i = 0; i < len; i++) out[i] = (char)tolower((unsigned char)s[i]);\n\
+                 out[len] = '\\0'; return out;\n\
+             }\n\
+             static inline bool swan_std_strings_contains(const char* s, const char* sub) { return strstr(s, sub) != NULL; }\n\
+             static inline bool swan_std_strings_starts_with(const char* s, const char* p) {\n\
+                 size_t lp = strlen(p); return strncmp(s, p, lp) == 0;\n\
+             }\n\
+             static inline bool swan_std_strings_ends_with(const char* s, const char* p) {\n\
+                 size_t ls = strlen(s), lp = strlen(p); return lp <= ls && strcmp(s + ls - lp, p) == 0;\n\
+             }\n\
+             static inline const char* swan_std_strings_replace(const char* s, const char* from, const char* to) {\n\
+                 size_t lf = strlen(from), lt = strlen(to);\n\
+                 if (lf == 0) return s;\n\
+                 const char* cur = s; size_t count = 0;\n\
+                 while ((cur = strstr(cur, from)) != NULL) { count++; cur += lf; }\n\
+                 size_t out_len = strlen(s) + count * (lt - lf);\n\
+                 char* out = (char*)malloc(out_len + 1); char* dst = out; cur = s;\n\
+                 const char* hit;\n\
+                 while ((hit = strstr(cur, from)) != NULL) {\n\
+                     size_t seg = (size_t)(hit - cur); memcpy(dst, cur, seg); dst += seg;\n\
+                     memcpy(dst, to, lt); dst += lt; cur = hit + lf;\n\
+                 }\n\
+                 strcpy(dst, cur); return out;\n\
+             }\n\
+             static inline const char* swan_std_io_read_line(void) {\n\
+                 char* buf = (char*)malloc(4096);\n\
+                 if (!fgets(buf, 4096, stdin)) { buf[0] = '\\0'; return buf; }\n\
+                 size_t len = strlen(buf);\n\
+                 while (len > 0 && (buf[len - 1] == '\\n' || buf[len - 1] == '\\r')) buf[--len] = '\\0';\n\
+                 return buf;\n\
+             }\n\
+             static inline swan_unit_t swan_std_io_eprint(const char* s) { fprintf(stderr, \"%s\\n\", s); return SWAN_UNIT; }\n\
+             static inline bool swan_std_fs_exists(const char* p) { FILE* f = fopen(p, \"rb\"); if (f) { fclose(f); return true; } return false; }\n\n",
         );
 
         // Emit user structs and enums
@@ -393,7 +451,7 @@ impl<'a> CGen<'a> {
         if let Some(&main_def) = self.resolution.functions_by_name.get(&self.main_sym) {
             let _ = writeln!(
                 self.out,
-                "\nint main(void) {{\n    {}();\n    return 0;\n}}",
+                "\nint main(int argc, char** argv) {{\n    swan_argc = argc;\n    swan_argv = argv;\n    {}();\n    return 0;\n}}",
                 self.fn_c_name(main_def)
             );
         }
@@ -1073,6 +1131,9 @@ impl<'a> CGen<'a> {
             {
                 if self.resolution.def(obj_def).kind == DefKind::Module {
                     let (fn_def, _) = self.resolution.module_exports[&(obj_def, *field)];
+                    if let DefKind::StdBuiltin { sig } = self.resolution.def(fn_def).kind {
+                        return self.emit_std_call(call_expr, sig, args, out, depth);
+                    }
                     let mut c_args = Vec::new();
                     for a in args {
                         c_args.push(self.emit_expr(a, out, depth)?);
@@ -1145,6 +1206,183 @@ impl<'a> CGen<'a> {
         }
 
         Err("error: indirect function call not yet supported in native C codegen\n".to_owned())
+    }
+
+    fn emit_std_call(
+        &mut self,
+        call_expr: &Expr,
+        sig: &crate::stdlib::StdFnSig,
+        args: &[Expr],
+        out: &mut String,
+        depth: usize,
+    ) -> Result<String, String> {
+        let ind = Self::indent_str(depth);
+        let mut c_args = Vec::with_capacity(args.len());
+        for a in args {
+            c_args.push(self.emit_expr(a, out, depth)?);
+        }
+        match (sig.module, sig.name) {
+            ("math", "abs") => Ok(format!("swan_std_math_abs({})", c_args[0])),
+            ("math", "abs_f") => Ok(format!("fabs({})", c_args[0])),
+            ("math", "min") => Ok(format!("swan_std_math_min({}, {})", c_args[0], c_args[1])),
+            ("math", "max") => Ok(format!("swan_std_math_max({}, {})", c_args[0], c_args[1])),
+            ("math", "clamp") => Ok(format!(
+                "swan_std_math_clamp({}, {}, {})",
+                c_args[0], c_args[1], c_args[2]
+            )),
+            ("math", "pow") => Ok(format!("pow({}, {})", c_args[0], c_args[1])),
+            ("math", "sqrt") => Ok(format!("sqrt({})", c_args[0])),
+            ("math", "floor") => Ok(format!("floor({})", c_args[0])),
+            ("math", "ceil") => Ok(format!("ceil({})", c_args[0])),
+            ("strings", "trim") => Ok(format!("swan_std_strings_trim({})", c_args[0])),
+            ("strings", "to_upper") => Ok(format!("swan_std_strings_to_upper({})", c_args[0])),
+            ("strings", "to_lower") => Ok(format!("swan_std_strings_to_lower({})", c_args[0])),
+            ("strings", "contains") => Ok(format!(
+                "swan_std_strings_contains({}, {})",
+                c_args[0], c_args[1]
+            )),
+            ("strings", "starts_with") => Ok(format!(
+                "swan_std_strings_starts_with({}, {})",
+                c_args[0], c_args[1]
+            )),
+            ("strings", "ends_with") => Ok(format!(
+                "swan_std_strings_ends_with({}, {})",
+                c_args[0], c_args[1]
+            )),
+            ("strings", "replace") => Ok(format!(
+                "swan_std_strings_replace({}, {}, {})",
+                c_args[0], c_args[1], c_args[2]
+            )),
+            ("strings", "split") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let stmp = self.next_tmp();
+                let septmp = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{ .len = 0, .cap = 0, .data = NULL }}; const char* {} = {}; const char* {} = {}; size_t _sl = strlen({});",
+                    ind, cty, tmp, stmp, c_args[0], septmp, c_args[1], septmp
+                );
+                let _ = writeln!(
+                    out,
+                    "{}if (_sl == 0) {{ {}_push(&{}, {}); }} else {{ const char* _c = {}; const char* _h; while ((_h = strstr(_c, {})) != NULL) {{ size_t _n = (size_t)(_h - _c); char* _p = (char*)malloc(_n + 1); memcpy(_p, _c, _n); _p[_n] = '\\0'; {}_push(&{}, _p); _c = _h + _sl; }} {}_push(&{}, _c); }}",
+                    ind, cty, tmp, stmp, stmp, septmp, cty, tmp, cty, tmp
+                );
+                Ok(tmp)
+            }
+            ("strings", "join") => {
+                let arr_ty = self.tc.node_types[&args[0].id];
+                let cty = self.c_type(arr_ty);
+                let atmp = self.next_tmp();
+                let septmp = self.next_tmp();
+                let res = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {}; const char* {} = {}; const char* {} = \"\";",
+                    ind, cty, atmp, c_args[0], septmp, c_args[1], res
+                );
+                let _ = writeln!(
+                    out,
+                    "{}for (int64_t _i = 0; _i < {}.len; _i++) {{ if (_i > 0) {} = swan_str_concat({}, {}); {} = swan_str_concat({}, {}.data[_i]); }}",
+                    ind, atmp, res, res, septmp, res, res, atmp
+                );
+                Ok(res)
+            }
+            ("io", "read_line") => Ok("swan_std_io_read_line()".to_owned()),
+            ("io", "eprint") => Ok(format!("swan_std_io_eprint({})", c_args[0])),
+            ("fs", "exists") => Ok(format!("swan_std_fs_exists({})", c_args[0])),
+            ("fs", "read_file") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let res_def = self.resolution.result_def.expect("Result");
+                let vars = &self.tc.enum_variants[&res_def];
+                let ok_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Ok")
+                    .unwrap_or(0);
+                let err_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Err")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ FILE* _f = fopen({}, \"rb\"); if (!_f) {{ {}.tag = {}; {}.data.v{}.f0 = \"failed to open file\"; }} else {{ fseek(_f, 0, SEEK_END); long _sz = ftell(_f); rewind(_f); char* _b = (char*)malloc((size_t)_sz + 1); size_t _rd = fread(_b, 1, (size_t)_sz, _f); _b[_rd] = '\\0'; fclose(_f); {}.tag = {}; {}.data.v{}.f0 = _b; }} }}",
+                    ind, cty, tmp, c_args[0], tmp, err_tag, tmp, err_tag, tmp, ok_tag, tmp, ok_tag
+                );
+                Ok(tmp)
+            }
+            ("fs", "write_file") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let res_def = self.resolution.result_def.expect("Result");
+                let vars = &self.tc.enum_variants[&res_def];
+                let ok_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Ok")
+                    .unwrap_or(0);
+                let err_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Err")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ FILE* _f = fopen({}, \"wb\"); if (!_f) {{ {}.tag = {}; {}.data.v{}.f0 = \"failed to write file\"; }} else {{ fputs({}, _f); fclose(_f); {}.tag = {}; {}.data.v{}.f0 = SWAN_UNIT; }} }}",
+                    ind,
+                    cty,
+                    tmp,
+                    c_args[0],
+                    tmp,
+                    err_tag,
+                    tmp,
+                    err_tag,
+                    c_args[1],
+                    tmp,
+                    ok_tag,
+                    tmp,
+                    ok_tag
+                );
+                Ok(tmp)
+            }
+            ("env", "args") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{ .len = 0, .cap = 0, .data = NULL }}; for (int _i = 0; _i < swan_argc; _i++) {{ {}_push(&{}, swan_argv[_i]); }}",
+                    ind, cty, tmp, cty, tmp
+                );
+                Ok(tmp)
+            }
+            ("env", "var") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let opt_def = self.resolution.option_def.expect("Option");
+                let vars = &self.tc.enum_variants[&opt_def];
+                let some_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Some")
+                    .unwrap_or(0);
+                let none_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "None")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ const char* _ev = getenv({}); if (_ev) {{ {}.tag = {}; {}.data.v{}.f0 = _ev; }} else {{ {}.tag = {}; }} }}",
+                    ind, cty, tmp, c_args[0], tmp, some_tag, tmp, some_tag, tmp, none_tag
+                );
+                Ok(tmp)
+            }
+            _ => Err(format!(
+                "error: unsupported std builtin `{}.{}`\n",
+                sig.module, sig.name
+            )),
+        }
     }
 
     fn emit_pipe(

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, DiagnosticBag};
 use crate::source::{Span, StringInterner, Symbol};
+use crate::stdlib::{StdFnSig, module_functions};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DefId(pub u32);
@@ -15,6 +16,7 @@ pub enum DefKind {
     Enum,
     EnumVariant,
     Module,
+    StdBuiltin { sig: &'static StdFnSig },
     BuiltinPrint,
     BuiltinAssert,
     BuiltinPanic,
@@ -284,6 +286,25 @@ impl<'a> Resolver<'a> {
                     let mod_def = self.alloc_def(mod_name, DefKind::Module, imp.span);
                     self.scopes[0].insert(mod_name, mod_def);
                     self.map.node_to_def.insert(imp.id, mod_def);
+
+                    if imp.path.len() == 2 && self.interner.resolve(imp.path[0]) == "std" {
+                        let sub_name = self.interner.resolve(imp.path[1]).to_owned();
+                        if let Some(sigs) = module_functions(&sub_name) {
+                            for sig in sigs {
+                                let fsym = self.interner.intern(sig.name);
+                                let fdef =
+                                    self.alloc_def(fsym, DefKind::StdBuiltin { sig }, imp.span);
+                                self.map
+                                    .module_exports
+                                    .insert((mod_def, fsym), (fdef, true));
+                                self.map
+                                    .fn_param_modes
+                                    .insert(fdef, vec![ParamMode::Borrow; sig.params.len()]);
+                            }
+                        }
+                        continue;
+                    }
+
                     for sub in &imp.items {
                         if let Item::Function(f) = sub {
                             let fdef = self.alloc_def(f.name, DefKind::Function, f.name_span);

@@ -15,7 +15,8 @@
 - **Collections & Functional**: Arrays (`[T]`, indexing, `.len()`, `.push()`), tuples (`(T1, T2)`, `.0`), closures (`x => x + 1`), and data-first pipelines (`|>`).
 - **Generics & Error Handling**: Generic functions/structs/enums, prelude `Option<T>` (`Some`, `None`) and `Result<T, E>` (`Ok`, `Err`), and `?` error propagation.
 - **Modules & Ownership**: Multi-file `import` with `pub` visibility enforcement, CFG MIR lowering, borrow-by-default parameters with explicit `own` ownership transfer, and fixed-point use-after-move (`E0382`) / borrowed-move (`E0383`) checking. *(Full aliasing-XOR-mutability borrow checking and `Drop` are planned for Phase 5.)*
-- **Tooling**: `swan new`, `swan run`, `swan check`, `swan test`, `swan fmt` (AST-based), `swan lsp` (stdio LSP), plus [VS Code](editors/vscode/README.md) and [Zed](editors/zed/README.md) extensions.
+- **Standard Library (`import std.*`)**: Built-in `std.math`, `std.strings`, `std.io`, `std.fs`, and `std.env` working identically in both the interpreter and native binaries.
+- **Tooling**: `swan new`, `swan init`, `swan build`, `swan run`, `swan check`, `swan test`, `swan fmt`, `swan doc`, `swan clean`, `swan lsp`, `swanc`, plus [VS Code](editors/vscode/README.md) and [Zed](editors/zed/README.md) extensions.
 
 ---
 

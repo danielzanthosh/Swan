@@ -5,6 +5,7 @@ use std::io::Write;
 use crate::ast::*;
 use crate::resolve::{DefId, DefKind, ResolutionMap};
 use crate::source::{Span, StringInterner, Symbol};
+use crate::stdlib::StdFnSig;
 
 const MAX_CALL_DEPTH: usize = 1024;
 
@@ -610,6 +611,10 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                                     other => return Ok(other),
                                 }
                             }
+                            if let DefKind::StdBuiltin { sig } = self.resolution.def(fn_def).kind {
+                                let ret = self.eval_std_builtin(sig, eval_args, expr.span)?;
+                                return Ok(Flow::Value(ret));
+                            }
                             let func = self.functions[&fn_def];
                             let ret = self.call_function(func, eval_args, expr.span)?;
                             return Ok(Flow::Value(ret));
@@ -806,6 +811,205 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 }
             }
             ExprKind::Block(b) => self.eval_block(b),
+        }
+    }
+
+    fn prelude_variant(&self, enum_def: DefId, vname: &str) -> Symbol {
+        self.resolution
+            .prelude_variants
+            .iter()
+            .find(|(sym, (ed, _))| *ed == enum_def && self.interner.resolve(**sym) == vname)
+            .map(|(sym, _)| *sym)
+            .expect("prelude variant exists")
+    }
+
+    fn eval_std_builtin(
+        &self,
+        sig: &StdFnSig,
+        args: Vec<Value>,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        match (sig.module, sig.name) {
+            ("math", "abs") => match args[0] {
+                Value::Int(x) => x.checked_abs().map(Value::Int).ok_or_else(|| RuntimeError {
+                    message: "integer overflow in std.math.abs".into(),
+                    span,
+                }),
+                _ => unreachable!(),
+            },
+            ("math", "abs_f") => match args[0] {
+                Value::Float(x) => Ok(Value::Float(x.abs())),
+                _ => unreachable!(),
+            },
+            ("math", "min") => match (&args[0], &args[1]) {
+                (Value::Int(a), Value::Int(b)) => Ok(Value::Int((*a).min(*b))),
+                _ => unreachable!(),
+            },
+            ("math", "max") => match (&args[0], &args[1]) {
+                (Value::Int(a), Value::Int(b)) => Ok(Value::Int((*a).max(*b))),
+                _ => unreachable!(),
+            },
+            ("math", "clamp") => match (&args[0], &args[1], &args[2]) {
+                (Value::Int(x), Value::Int(lo), Value::Int(hi)) => {
+                    if lo > hi {
+                        return Err(RuntimeError {
+                            message: "std.math.clamp: min > max".into(),
+                            span,
+                        });
+                    }
+                    Ok(Value::Int((*x).clamp(*lo, *hi)))
+                }
+                _ => unreachable!(),
+            },
+            ("math", "pow") => match (&args[0], &args[1]) {
+                (Value::Float(b), Value::Float(e)) => Ok(Value::Float(b.powf(*e))),
+                _ => unreachable!(),
+            },
+            ("math", "sqrt") => match args[0] {
+                Value::Float(x) => Ok(Value::Float(x.sqrt())),
+                _ => unreachable!(),
+            },
+            ("math", "floor") => match args[0] {
+                Value::Float(x) => Ok(Value::Float(x.floor())),
+                _ => unreachable!(),
+            },
+            ("math", "ceil") => match args[0] {
+                Value::Float(x) => Ok(Value::Float(x.ceil())),
+                _ => unreachable!(),
+            },
+            ("strings", "trim") => match &args[0] {
+                Value::String(s) => Ok(Value::String(s.trim().to_owned())),
+                _ => unreachable!(),
+            },
+            ("strings", "to_upper") => match &args[0] {
+                Value::String(s) => Ok(Value::String(s.to_uppercase())),
+                _ => unreachable!(),
+            },
+            ("strings", "to_lower") => match &args[0] {
+                Value::String(s) => Ok(Value::String(s.to_lowercase())),
+                _ => unreachable!(),
+            },
+            ("strings", "contains") => match (&args[0], &args[1]) {
+                (Value::String(s), Value::String(sub)) => Ok(Value::Bool(s.contains(sub.as_str()))),
+                _ => unreachable!(),
+            },
+            ("strings", "starts_with") => match (&args[0], &args[1]) {
+                (Value::String(s), Value::String(p)) => Ok(Value::Bool(s.starts_with(p.as_str()))),
+                _ => unreachable!(),
+            },
+            ("strings", "ends_with") => match (&args[0], &args[1]) {
+                (Value::String(s), Value::String(p)) => Ok(Value::Bool(s.ends_with(p.as_str()))),
+                _ => unreachable!(),
+            },
+            ("strings", "replace") => match (&args[0], &args[1], &args[2]) {
+                (Value::String(s), Value::String(from), Value::String(to)) => {
+                    Ok(Value::String(s.replace(from.as_str(), to.as_str())))
+                }
+                _ => unreachable!(),
+            },
+            ("strings", "split") => match (&args[0], &args[1]) {
+                (Value::String(s), Value::String(sep)) => Ok(Value::Array(
+                    s.split(sep.as_str())
+                        .map(|p| Value::String(p.to_owned()))
+                        .collect(),
+                )),
+                _ => unreachable!(),
+            },
+            ("strings", "join") => match (&args[0], &args[1]) {
+                (Value::Array(parts), Value::String(sep)) => {
+                    let strs: Vec<&str> = parts
+                        .iter()
+                        .map(|v| match v {
+                            Value::String(s) => s.as_str(),
+                            _ => "",
+                        })
+                        .collect();
+                    Ok(Value::String(strs.join(sep.as_str())))
+                }
+                _ => unreachable!(),
+            },
+            ("io", "read_line") => {
+                let mut line = String::new();
+                std::io::stdin()
+                    .read_line(&mut line)
+                    .map_err(|e| RuntimeError {
+                        message: format!("I/O error in std.io.read_line: {}", e),
+                        span,
+                    })?;
+                Ok(Value::String(
+                    line.trim_end_matches(['\r', '\n']).to_owned(),
+                ))
+            }
+            ("io", "eprint") => match &args[0] {
+                Value::String(s) => {
+                    eprintln!("{}", s);
+                    Ok(Value::Unit)
+                }
+                _ => unreachable!(),
+            },
+            ("fs", "exists") => match &args[0] {
+                Value::String(p) => Ok(Value::Bool(std::path::Path::new(p).exists())),
+                _ => unreachable!(),
+            },
+            ("fs", "read_file") => match &args[0] {
+                Value::String(p) => {
+                    let res_def = self.resolution.result_def.expect("Result");
+                    match std::fs::read_to_string(p) {
+                        Ok(content) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Ok"),
+                            fields: vec![Value::String(content)],
+                        }),
+                        Err(e) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Err"),
+                            fields: vec![Value::String(e.to_string())],
+                        }),
+                    }
+                }
+                _ => unreachable!(),
+            },
+            ("fs", "write_file") => match (&args[0], &args[1]) {
+                (Value::String(p), Value::String(content)) => {
+                    let res_def = self.resolution.result_def.expect("Result");
+                    match std::fs::write(p, content) {
+                        Ok(()) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Ok"),
+                            fields: vec![Value::Unit],
+                        }),
+                        Err(e) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Err"),
+                            fields: vec![Value::String(e.to_string())],
+                        }),
+                    }
+                }
+                _ => unreachable!(),
+            },
+            ("env", "args") => Ok(Value::Array(std::env::args().map(Value::String).collect())),
+            ("env", "var") => match &args[0] {
+                Value::String(name) => {
+                    let opt_def = self.resolution.option_def.expect("Option");
+                    match std::env::var(name) {
+                        Ok(val) => Ok(Value::Enum {
+                            def_id: opt_def,
+                            variant: self.prelude_variant(opt_def, "Some"),
+                            fields: vec![Value::String(val)],
+                        }),
+                        Err(_) => Ok(Value::Enum {
+                            def_id: opt_def,
+                            variant: self.prelude_variant(opt_def, "None"),
+                            fields: Vec::new(),
+                        }),
+                    }
+                }
+                _ => unreachable!(),
+            },
+            _ => Err(RuntimeError {
+                message: format!("unknown std builtin `{}.{}`", sig.module, sig.name),
+                span,
+            }),
         }
     }
 

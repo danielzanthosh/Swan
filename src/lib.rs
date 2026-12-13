@@ -12,4 +12,5 @@ pub mod parser;
 pub mod project;
 pub mod resolve;
 pub mod source;
+pub mod stdlib;
 pub mod typecheck;

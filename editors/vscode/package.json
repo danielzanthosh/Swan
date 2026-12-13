@@ -11,7 +11,10 @@
     "Programming Languages"
   ],
   "activationEvents": [
-    "onLanguage:swan"
+    "onLanguage:swan",
+    "onCommand:swan.runFile",
+    "onDebugInitialConfigurations",
+    "onDebugResolve:swan"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -33,6 +36,70 @@
         "language": "swan",
         "scopeName": "source.swan",
         "path": "./syntaxes/swan.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "swan.runFile",
+        "title": "Swan: Run File",
+        "icon": "$(play)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "when": "resourceLangId == swan",
+          "command": "swan.runFile",
+          "group": "navigation"
+        }
+      ]
+    },
+    "debuggers": [
+      {
+        "type": "swan",
+        "label": "Swan",
+        "languages": [
+          "swan"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Path to a .swan file to run.",
+                "default": "${file}"
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Working directory for running the Swan program.",
+                "default": "${workspaceFolder}"
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "swan",
+            "request": "launch",
+            "name": "Run Swan File",
+            "program": "${file}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Swan: Run File",
+            "description": "Run the active Swan file with `swan run`",
+            "body": {
+              "type": "swan",
+              "request": "launch",
+              "name": "Run Swan File",
+              "program": "^\"\\${file}\""
+            }
+          }
+        ]
       }
     ],
     "configuration": {

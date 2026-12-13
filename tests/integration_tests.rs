@@ -576,3 +576,81 @@ fn native_executables_match_interpreter_output() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stdlib_works_in_both_interpreter_and_native_exe() {
+    let dir = std::env::temp_dir().join("swan_stdlib_equiv_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let file_target = dir.join("note.txt");
+    let file_str = file_target.to_string_lossy().replace('\\', "/");
+
+    let src = format!(
+        r#"
+import std.math
+import std.strings
+import std.fs
+import std.env
+
+main() {{
+    print(math.abs(-7))
+    print(math.min(3, 9))
+    print(math.max(3, 9))
+    print(math.clamp(25, 0, 10))
+    print(math.sqrt(25.0))
+
+    t := strings.trim("  hi swan  ")
+    print(t)
+    print(strings.to_upper(t))
+    print(strings.replace(t, "swan", "world"))
+    parts := strings.split("x:y:z", ":")
+    print(strings.join(parts, "|"))
+
+    _w := fs.write_file("{f}", "swan-io-ok")
+    print(fs.exists("{f}"))
+    content := match fs.read_file("{f}") {{
+        Ok(s) => s,
+        Err(_e) => "err",
+    }}
+    print(content)
+
+    missing := match env.var("SWAN_DEFINITELY_MISSING_VAR_12345") {{
+        Some(v) => v,
+        None => "none",
+    }}
+    print(missing)
+}}
+"#,
+        f = file_str
+    );
+
+    let swan_src = dir.join("std_test.swan");
+    std::fs::write(&swan_src, &src).unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interpreter runs stdlib");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("std_test.exe")
+    } else {
+        dir.join("std_test")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, false)
+        .expect("native compile stdlib succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native std_test runs");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert!(interp_out.contains("swan-io-ok"));
+    assert!(interp_out.contains("none"));
+    assert!(interp_out.contains("x|y|z"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

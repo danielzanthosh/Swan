@@ -1,5 +1,11 @@
 const vscode = require("vscode");
+const path = require("path");
 const { spawn } = require("child_process");
+
+function getSwanExecutablePath() {
+  const config = vscode.workspace.getConfiguration("swan");
+  return config.get("executablePath") || "swan";
+}
 
 let clientProcess = null;
 let nextRequestId = 1;
@@ -93,8 +99,7 @@ async function activate(context) {
   diagnosticCollection = vscode.languages.createDiagnosticCollection("swan");
   context.subscriptions.push(diagnosticCollection);
 
-  const config = vscode.workspace.getConfiguration("swan");
-  const exePath = config.get("executablePath") || "swan";
+  const exePath = getSwanExecutablePath();
 
   clientProcess = spawn(exePath, ["lsp"], { stdio: ["pipe", "pipe", "pipe"] });
   clientProcess.stdout.on("data", handleIncomingData);
@@ -213,8 +218,213 @@ async function activate(context) {
         },
       },
       "."
-    )
+    ),
+    vscode.commands.registerCommand("swan.runFile", async (resourceUri) => {
+      const editor = vscode.window.activeTextEditor;
+      let targetUri = resourceUri;
+      if (!targetUri && editor && editor.document.languageId === "swan") {
+        targetUri = editor.document.uri;
+      }
+      if (!targetUri) {
+        vscode.window.showErrorMessage("Open a .swan file to run it.");
+        return;
+      }
+      const doc = vscode.workspace.textDocuments.find(
+        (d) => d.uri.toString() === targetUri.toString()
+      );
+      if (doc && doc.isDirty) {
+        await doc.save();
+      }
+      const filePath = targetUri.fsPath;
+      const folder = vscode.workspace.getWorkspaceFolder(targetUri);
+      const cwd = folder ? folder.uri.fsPath : path.dirname(filePath);
+      const task = new vscode.Task(
+        { type: "swan" },
+        folder || vscode.TaskScope.Workspace,
+        "Run Swan File",
+        "swan",
+        new vscode.ProcessExecution(getSwanExecutablePath(), ["run", filePath], { cwd })
+      );
+      await vscode.tasks.executeTask(task);
+    }),
+    vscode.debug.registerDebugConfigurationProvider("swan", new SwanDebugConfigurationProvider()),
+    vscode.debug.registerDebugAdapterDescriptorFactory("swan", {
+      createDebugAdapterDescriptor() {
+        return new vscode.DebugAdapterInlineImplementation(new SwanRunDebugSession());
+      },
+    })
   );
+}
+
+class SwanDebugConfigurationProvider {
+  provideDebugConfigurations() {
+    return [
+      {
+        type: "swan",
+        request: "launch",
+        name: "Run Swan File",
+        program: "${file}",
+      },
+    ];
+  }
+
+  async resolveDebugConfiguration(_folder, config) {
+    if (!config.type && !config.request && !config.name) {
+      const editor = vscode.window.activeTextEditor;
+      if (editor && editor.document.languageId === "swan") {
+        config.type = "swan";
+        config.name = "Run Swan File";
+        config.request = "launch";
+        config.program = "${file}";
+      }
+    }
+    if (!config.program) {
+      vscode.window.showErrorMessage("Cannot find a Swan file to run.");
+      return undefined;
+    }
+    const editor = vscode.window.activeTextEditor;
+    if (editor && editor.document.isDirty && editor.document.languageId === "swan") {
+      await editor.document.save();
+    }
+    return config;
+  }
+}
+
+class SwanRunDebugSession {
+  constructor() {
+    this._onDidSendMessage = new vscode.EventEmitter();
+    this.onDidSendMessage = this._onDidSendMessage.event;
+    this._seq = 1;
+    this._proc = null;
+    this._launchArgs = null;
+    this._started = false;
+  }
+
+  _send(msg) {
+    this._onDidSendMessage.fire(msg);
+  }
+
+  _sendResponse(request, body = {}, success = true, message) {
+    const resp = {
+      seq: this._seq++,
+      type: "response",
+      request_seq: request.seq,
+      success,
+      command: request.command,
+    };
+    if (success) {
+      resp.body = body;
+    } else {
+      resp.message = message || "Request failed";
+    }
+    this._send(resp);
+  }
+
+  _sendEvent(event, body = {}) {
+    this._send({
+      seq: this._seq++,
+      type: "event",
+      event,
+      body,
+    });
+  }
+
+  _output(category, text) {
+    this._sendEvent("output", { category, output: text });
+  }
+
+  _startProgram() {
+    if (this._started) return;
+    this._started = true;
+
+    const args = this._launchArgs || {};
+    const program = args.program;
+    if (!program) {
+      this._output("stderr", "No `program` specified in launch configuration.\n");
+      this._sendEvent("exited", { exitCode: 1 });
+      this._sendEvent("terminated");
+      return;
+    }
+
+    const exePath = getSwanExecutablePath();
+    const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(program));
+    const cwd = args.cwd || (folder ? folder.uri.fsPath : path.dirname(program));
+    const proc = spawn(exePath, ["run", program], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    this._proc = proc;
+
+    proc.stdout.on("data", (chunk) => {
+      this._output("stdout", chunk.toString("utf8"));
+    });
+    proc.stderr.on("data", (chunk) => {
+      this._output("stderr", chunk.toString("utf8"));
+    });
+    proc.on("error", (err) => {
+      this._output("stderr", `Failed to run \`${exePath} run\`: ${err.message}\n`);
+      this._proc = null;
+      this._sendEvent("exited", { exitCode: 1 });
+      this._sendEvent("terminated");
+    });
+    proc.on("close", (code) => {
+      const exitCode = code === null ? 0 : code;
+      this._output("console", `\n[swan run exited with code ${exitCode}]\n`);
+      this._proc = null;
+      this._sendEvent("exited", { exitCode });
+      this._sendEvent("terminated");
+    });
+  }
+
+  handleMessage(message) {
+    if (!message || message.type !== "request") return;
+
+    switch (message.command) {
+      case "initialize":
+        this._sendResponse(message, {
+          supportsConfigurationDoneRequest: true,
+          supportsTerminateRequest: true,
+        });
+        this._sendEvent("initialized");
+        break;
+      case "launch":
+        this._launchArgs = message.arguments || {};
+        this._sendResponse(message);
+        break;
+      case "configurationDone":
+        this._sendResponse(message);
+        this._startProgram();
+        break;
+      case "setBreakpoints":
+        this._sendResponse(message, { breakpoints: [] });
+        break;
+      case "setExceptionBreakpoints":
+        this._sendResponse(message);
+        break;
+      case "threads":
+        this._sendResponse(message, { threads: [{ id: 1, name: "main" }] });
+        break;
+      case "terminate":
+      case "disconnect":
+        if (this._proc) {
+          this._proc.kill();
+          this._proc = null;
+        }
+        this._sendResponse(message);
+        break;
+      default:
+        this._sendResponse(message);
+        break;
+    }
+  }
+
+  dispose() {
+    if (this._proc) {
+      this._proc.kill();
+      this._proc = null;
+    }
+    this._onDidSendMessage.dispose();
+  }
 }
 
 function deactivate() {

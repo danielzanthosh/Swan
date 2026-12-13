@@ -1,0 +1,196 @@
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum StdType {
+    Int,
+    Float,
+    Bool,
+    String,
+    Unit,
+    ArrayString,
+    OptionString,
+    ResultString,
+    ResultUnit,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct StdFnSig {
+    pub module: &'static str,
+    pub name: &'static str,
+    pub params: &'static [StdType],
+    pub ret: StdType,
+}
+
+const MATH_FNS: &[StdFnSig] = &[
+    StdFnSig {
+        module: "math",
+        name: "abs",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "math",
+        name: "abs_f",
+        params: &[StdType::Float],
+        ret: StdType::Float,
+    },
+    StdFnSig {
+        module: "math",
+        name: "min",
+        params: &[StdType::Int, StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "math",
+        name: "max",
+        params: &[StdType::Int, StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "math",
+        name: "clamp",
+        params: &[StdType::Int, StdType::Int, StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "math",
+        name: "pow",
+        params: &[StdType::Float, StdType::Float],
+        ret: StdType::Float,
+    },
+    StdFnSig {
+        module: "math",
+        name: "sqrt",
+        params: &[StdType::Float],
+        ret: StdType::Float,
+    },
+    StdFnSig {
+        module: "math",
+        name: "floor",
+        params: &[StdType::Float],
+        ret: StdType::Float,
+    },
+    StdFnSig {
+        module: "math",
+        name: "ceil",
+        params: &[StdType::Float],
+        ret: StdType::Float,
+    },
+];
+
+const STRINGS_FNS: &[StdFnSig] = &[
+    StdFnSig {
+        module: "strings",
+        name: "trim",
+        params: &[StdType::String],
+        ret: StdType::String,
+    },
+    StdFnSig {
+        module: "strings",
+        name: "to_upper",
+        params: &[StdType::String],
+        ret: StdType::String,
+    },
+    StdFnSig {
+        module: "strings",
+        name: "to_lower",
+        params: &[StdType::String],
+        ret: StdType::String,
+    },
+    StdFnSig {
+        module: "strings",
+        name: "contains",
+        params: &[StdType::String, StdType::String],
+        ret: StdType::Bool,
+    },
+    StdFnSig {
+        module: "strings",
+        name: "starts_with",
+        params: &[StdType::String, StdType::String],
+        ret: StdType::Bool,
+    },
+    StdFnSig {
+        module: "strings",
+        name: "ends_with",
+        params: &[StdType::String, StdType::String],
+        ret: StdType::Bool,
+    },
+    StdFnSig {
+        module: "strings",
+        name: "replace",
+        params: &[StdType::String, StdType::String, StdType::String],
+        ret: StdType::String,
+    },
+    StdFnSig {
+        module: "strings",
+        name: "split",
+        params: &[StdType::String, StdType::String],
+        ret: StdType::ArrayString,
+    },
+    StdFnSig {
+        module: "strings",
+        name: "join",
+        params: &[StdType::ArrayString, StdType::String],
+        ret: StdType::String,
+    },
+];
+
+const IO_FNS: &[StdFnSig] = &[
+    StdFnSig {
+        module: "io",
+        name: "read_line",
+        params: &[],
+        ret: StdType::String,
+    },
+    StdFnSig {
+        module: "io",
+        name: "eprint",
+        params: &[StdType::String],
+        ret: StdType::Unit,
+    },
+];
+
+const FS_FNS: &[StdFnSig] = &[
+    StdFnSig {
+        module: "fs",
+        name: "read_file",
+        params: &[StdType::String],
+        ret: StdType::ResultString,
+    },
+    StdFnSig {
+        module: "fs",
+        name: "write_file",
+        params: &[StdType::String, StdType::String],
+        ret: StdType::ResultUnit,
+    },
+    StdFnSig {
+        module: "fs",
+        name: "exists",
+        params: &[StdType::String],
+        ret: StdType::Bool,
+    },
+];
+
+const ENV_FNS: &[StdFnSig] = &[
+    StdFnSig {
+        module: "env",
+        name: "args",
+        params: &[],
+        ret: StdType::ArrayString,
+    },
+    StdFnSig {
+        module: "env",
+        name: "var",
+        params: &[StdType::String],
+        ret: StdType::OptionString,
+    },
+];
+
+pub fn module_functions(module_name: &str) -> Option<&'static [StdFnSig]> {
+    match module_name {
+        "math" => Some(MATH_FNS),
+        "strings" => Some(STRINGS_FNS),
+        "io" => Some(IO_FNS),
+        "fs" => Some(FS_FNS),
+        "env" => Some(ENV_FNS),
+        _ => None,
+    }
+}

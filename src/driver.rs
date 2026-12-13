@@ -52,6 +52,23 @@ pub(crate) fn load_imports(
 ) {
     for item in &mut program.items {
         if let Item::Import(imp) = item {
+            if imp
+                .path
+                .first()
+                .is_some_and(|s| interner.resolve(*s) == "std")
+            {
+                if imp.path.len() != 2
+                    || crate::stdlib::module_functions(interner.resolve(imp.path[1])).is_none()
+                {
+                    let name: Vec<&str> = imp.path.iter().map(|s| interner.resolve(*s)).collect();
+                    diags.push(Diagnostic::error(
+                        "E0204",
+                        format!("unknown standard library module `{}`", name.join(".")),
+                        imp.span,
+                    ));
+                }
+                continue;
+            }
             let mut rel = PathBuf::new();
             for seg in &imp.path {
                 rel.push(interner.resolve(*seg));

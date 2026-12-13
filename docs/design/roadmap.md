@@ -58,7 +58,9 @@
 
 ## 4. Long-Term Goals
 
-- **Phase 7 (`0.4.0+`) — Ecosystem & Standard Library** (`[Proposed]`): Traits/protocols, `std` (`io`, `fs`, `collections`, `math`, `testing`), package manager, and `swan doc`.
+- **Phase 7 (`0.4.0+`) — Ecosystem & Standard Library**:
+  - `[Implemented]` (`src/stdlib.rs`): Built-in `std.math`, `std.strings`, `std.io`, `std.fs`, and `std.env` supported in both interpreter and native C11 codegen.
+  - `[Proposed]`: Traits/protocols, package manager (`swan add`/`remove`), and expanded `std` (`net`, `collections`, `time`).
 
 ---
 

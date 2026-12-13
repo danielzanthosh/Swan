@@ -9,6 +9,7 @@ Provides syntax highlighting, bracket/comment configuration, and full LSP integr
 - Go-to-definition
 - Document outline symbols
 - Keyword, type, and symbol completions
+- Run active `.swan` file via `F5` / `Ctrl+F5` or the editor Run button (`swan run`)
 
 ## Installation
 1. Build the `swan` binary (`cargo +stable-x86_64-pc-windows-gnu build --release`) and ensure `swan` is on your `PATH` (or set `swan.executablePath` in VS Code settings).

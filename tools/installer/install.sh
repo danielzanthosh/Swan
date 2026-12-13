@@ -1,0 +1,117 @@
+#!/usr/bin/env sh
+set -eu
+
+PREFIX="${SWAN_HOME:-$HOME/.swan}"
+NO_PATH=0
+NO_EDITORS=0
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --prefix)
+            PREFIX="$2"
+            shift 2
+            ;;
+        --no-path)
+            NO_PATH=1
+            shift
+            ;;
+        --no-editors)
+            NO_EDITORS=1
+            shift
+            ;;
+        -h|--help)
+            cat <<'EOF'
+Swan Programming Language Installer (Linux / macOS)
+
+Usage:
+  ./install.sh [--prefix <dir>] [--no-path] [--no-editors] [-h|--help]
+
+Options:
+  --prefix <dir>   Install directory (default: ~/.swan)
+  --no-path        Do not update shell profile PATH
+  --no-editors     Skip VS Code / Zed extension setup
+EOF
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            exit 1
+            ;;
+    esac
+done
+
+echo ""
+echo "  Swan Programming Language Installer (v0.1.0)"
+echo "  Write at the level you think. Control at the level you need."
+echo ""
+
+if ! command -v cargo >/dev/null 2>&1; then
+    echo "error: Rust/Cargo is required to build Swan from source." >&2
+    echo "Install Rust from https://rustup.rs/ and re-run this installer." >&2
+    exit 1
+fi
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+REPO_ROOT=""
+TMP_CLONE=""
+
+if [ -f "$SCRIPT_DIR/../../Cargo.toml" ] && [ -f "$SCRIPT_DIR/../../src/bin/swanc.rs" ]; then
+    REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)"
+elif [ -f "./Cargo.toml" ] && [ -f "./src/bin/swanc.rs" ]; then
+    REPO_ROOT="$(pwd)"
+else
+    if ! command -v git >/dev/null 2>&1; then
+        echo "error: git is required when running outside a local Swan checkout." >&2
+        exit 1
+    fi
+    TMP_CLONE="$(mktemp -d)"
+    echo "==> Cloning Swan repository..."
+    git clone --depth 1 https://github.com/danielzanthosh/Swan.git "$TMP_CLONE" >/dev/null
+    REPO_ROOT="$TMP_CLONE"
+fi
+
+cleanup() {
+    if [ -n "$TMP_CLONE" ] && [ -d "$TMP_CLONE" ]; then
+        rm -rf "$TMP_CLONE"
+    fi
+}
+trap cleanup EXIT
+
+BIN_DIR="$PREFIX/bin"
+mkdir -p "$BIN_DIR"
+
+echo "==> Building and installing swan and swanc to $BIN_DIR..."
+cargo install --path "$REPO_ROOT" --root "$PREFIX" --force
+echo "  [ok] Installed swan and swanc"
+
+if [ "$NO_PATH" -eq 0 ]; then
+    PATH_LINE="export PATH=\"$BIN_DIR:\$PATH\""
+    for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
+        if [ -f "$rc" ]; then
+            if ! grep -Fq "$BIN_DIR" "$rc"; then
+                printf '\n%s\n' "$PATH_LINE" >> "$rc"
+                echo "  [ok] Added $BIN_DIR to $rc"
+            fi
+        fi
+    done
+fi
+
+echo "==> Checking native C11 toolchain..."
+if command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1; then
+    echo "  [ok] Found native C compiler"
+else
+    echo "  [!]  No C compiler (cc/gcc/clang) found; install one for native \`swan build\`."
+fi
+
+if [ "$NO_EDITORS" -eq 0 ]; then
+    VSIX_PATH="$REPO_ROOT/editors/vscode/swan-language-0.1.0.vsix"
+    if command -v code >/dev/null 2>&1 && [ -f "$VSIX_PATH" ]; then
+        code --install-extension "$VSIX_PATH" --force >/dev/null 2>&1 || true
+        echo "  [ok] Installed VS Code Swan extension"
+    fi
+fi
+
+echo ""
+echo "  Swan installed successfully!"
+echo "  Restart your shell (or run: export PATH=\"$BIN_DIR:\$PATH\") and verify with: swan --version"
+echo ""

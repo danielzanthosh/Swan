@@ -37,7 +37,21 @@ swan fmt
 swan run examples/factorial.swan
 ```
 
-### Building the Swan Compiler from Source
+### Installing Swan
+
+**Windows (PowerShell):**
+```powershell
+.\tools\installer\install.ps1
+# Or remote one-liner:
+irm https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/install.ps1 | iex
+```
+
+**Linux / macOS:**
+```sh
+sh tools/installer/install.sh
+# Or remote one-liner:
+curl -fsSL https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/install.sh | sh
+```
 
 *(Swan's compiler is implemented in Rust; Swan projects themselves contain zero Rust files.)*
 

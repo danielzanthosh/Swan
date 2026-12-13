@@ -25,8 +25,6 @@
   "in"
   "loop"
   "return"
-  "break"
-  "continue"
   "struct"
   "enum"
   "impl"
@@ -34,6 +32,9 @@
   "import"
   "as"
 ] @keyword
+
+(break_statement) @keyword
+(continue_statement) @keyword
 
 "self" @variable.special
 

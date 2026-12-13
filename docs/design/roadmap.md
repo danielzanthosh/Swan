@@ -1,7 +1,7 @@
 # Swan Development Roadmap
 
 > **Current Version:** `0.1.0` (Pre-Alpha)  
-> **Execution Engine:** Tree-walking interpreter (LLVM native compilation is **not yet implemented**).
+> **Execution Engine:** Tree-walking interpreter (`swan run`) and native C11 executable compilation (`swan build` / `swanc`). Direct LLVM IR lowering is planned for Phase 6.2.
 
 ---
 
@@ -49,7 +49,7 @@
 
 ## 3. Upcoming Milestones
 
-- **Phase 5 (`0.2.0`) — Full Borrow Checker & `Drop`** (`[Specified]`): Active borrow tracking, aliasing-XOR-mutability, lifetime elision/inference, and deterministic `Drop` insertion in MIR.
+- **Phase 5 (`0.2.0`) — Full Borrow Checker & References** (`[Specified]`): First-class reference types (`&T` / `&mut T`), cross-statement lifetime elision/inference, and user-defined `Drop` hooks.
 - **Phase 6 (`0.3.0`) — Native Compilation**:
   - `[Implemented]` (`src/codegen.rs`): Native C11 code generation compiled via system `gcc`/`clang`/`cc` into standalone executables (`swan build`, `swanc`), with semantic-equivalence tests against the interpreter. *(Closures and generic function monomorphization use `swan run` interpreter until Phase 6.2.)*
   - `[Proposed]` (Phase 6.2): Direct MIR-to-LLVM IR lowering and DWARF/PDB debug info.

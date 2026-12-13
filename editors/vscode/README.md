@@ -12,5 +12,5 @@ Provides syntax highlighting, bracket/comment configuration, and full LSP integr
 - Run active `.swan` file via `F5` / `Ctrl+F5` or the editor Run button (`swan run`)
 
 ## Installation
-1. Build the `swan` binary (`cargo +stable-x86_64-pc-windows-gnu build --release`) and ensure `swan` is on your `PATH` (or set `swan.executablePath` in VS Code settings).
+1. Build and install the `swan` binary (`cargo install --path .`) and ensure `swan` is on your `PATH` (or set `swan.executablePath` in VS Code settings).
 2. Copy or symlink `editors/vscode` to `~/.vscode/extensions/swan-language`, or open `editors/vscode` in VS Code and press `F5` to launch an Extension Development Host.

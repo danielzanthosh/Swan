@@ -1,12 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
 
 use crate::ast::*;
 use crate::diagnostics::{DiagnosticBag, Severity};
+use crate::driver::load_imports;
 use crate::lexer::lex;
 use crate::mir::lower_program;
 use crate::ownership::check_ownership;
-use crate::parser::parse;
+use crate::parser::parse_with_id_start;
 use crate::resolve::{DefKind, ResolutionMap, resolve_program};
 use crate::source::{FileId, SourceFile, SourceMap, Span, StringInterner};
 use crate::typecheck::{TypeCheckResult, typecheck_program};
@@ -294,13 +296,60 @@ struct AnalyzedDoc {
     tc: TypeCheckResult,
 }
 
+fn uri_to_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let mut bytes = Vec::with_capacity(rest.len());
+    let raw = rest.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%'
+            && i + 2 < raw.len()
+            && let (Some(h), Some(l)) = (
+                (raw[i + 1] as char).to_digit(16),
+                (raw[i + 2] as char).to_digit(16),
+            )
+        {
+            bytes.push(((h << 4) | l) as u8);
+            i += 3;
+            continue;
+        }
+        bytes.push(raw[i]);
+        i += 1;
+    }
+    let decoded = String::from_utf8(bytes).ok()?;
+    let trimmed =
+        if cfg!(windows) && decoded.starts_with('/') && decoded.as_bytes().get(2) == Some(&b':') {
+            &decoded[1..]
+        } else {
+            &decoded
+        };
+    Some(PathBuf::from(trimmed))
+}
+
 fn analyze_doc(uri: &str, text: &str) -> AnalyzedDoc {
     let mut sources = SourceMap::new();
     let fid = sources.add_file(uri, text);
     let mut interner = StringInterner::new();
     let mut diags = DiagnosticBag::new();
     let tokens = lex(fid, text, &mut interner, &mut diags);
-    let program = parse(&tokens, &mut interner, &mut diags);
+    let (mut program, mut next_id) = parse_with_id_start(&tokens, &mut interner, &mut diags, 0);
+    if let Some(path) = uri_to_path(uri)
+        && let Some(dir) = path.parent()
+    {
+        let mut visiting = HashSet::new();
+        if let Ok(canon) = path.canonicalize() {
+            visiting.insert(canon);
+        }
+        load_imports(
+            &mut program,
+            dir,
+            &mut sources,
+            &mut interner,
+            &mut diags,
+            &mut visiting,
+            &mut next_id,
+        );
+    }
     let resolution = resolve_program(&program, &mut interner, &mut diags);
     let tc = typecheck_program(&program, &resolution, &interner, &mut diags);
     if !diags.has_errors() {
@@ -805,6 +854,7 @@ fn publish_diagnostics_msg(uri: &str, doc: &AnalyzedDoc) -> Json {
         .diags
         .items()
         .iter()
+        .filter(|d| d.primary.span.file == doc.fid)
         .map(|d| {
             let sev = match d.severity {
                 Severity::Error => 1,

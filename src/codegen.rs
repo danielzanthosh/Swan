@@ -752,7 +752,13 @@ impl<'a> CGen<'a> {
                  return false;\n\
              }\n\
              static inline int64_t swan_map_len(int64_t h) { swan_map_t* m = (swan_map_t*)(intptr_t)h; return (int64_t)m->len; }\n\
-             static int swan_cmp_cstr(const void* a, const void* b) { return strcmp(*(const char* const*)a, *(const char* const*)b); }\n\n\
+             static int swan_cmp_cstr(const void* a, const void* b) { return strcmp(*(const char* const*)a, *(const char* const*)b); }\n\
+             static inline const char* swan_str_cat(const char* a, const char* b) {\n\
+                 size_t la = strlen(a), lb = strlen(b);\n\
+                 char* out = (char*)malloc(la + lb + 1);\n\
+                 memcpy(out, a, la); memcpy(out + la, b, lb); out[la + lb] = '\\0';\n\
+                 return out;\n\
+             }\n\n\
              typedef struct { char _u; } swan_unit_t;\n\
              static inline void swan_net_init(void) {\n\
              #ifdef _WIN32\n\
@@ -1454,6 +1460,9 @@ impl<'a> CGen<'a> {
                         Ok(format!("swan_div_i64({}, {})", l, r))
                     }
                     BinaryOp::Rem => Ok(format!("swan_rem_i64({}, {})", l, r)),
+                    BinaryOp::Add if lty == self.tc.types.string => {
+                        Ok(format!("swan_str_cat({}, {})", l, r))
+                    }
                     BinaryOp::Eq if lty == self.tc.types.string => {
                         Ok(format!("(strcmp({}, {}) == 0)", l, r))
                     }

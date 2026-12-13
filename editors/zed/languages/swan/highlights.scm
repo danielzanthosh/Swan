@@ -26,7 +26,7 @@
 
 ; Built-in types & prelude variants
 ((type_identifier) @type.builtin
-  (#any-of? @type.builtin "Int" "Float" "Bool" "Char" "String" "Option" "Result"))
+  (#any-of? @type.builtin "Int" "Float" "Bool" "Char" "String" "Unit" "Never" "Option" "Result" "Future"))
 
 ((type_identifier) @constant.builtin
   (#any-of? @constant.builtin "Some" "None" "Ok" "Err"))
@@ -90,9 +90,10 @@
   "in"
   "loop"
   "return"
-  "break"
-  "continue"
 ] @keyword.control
+
+(break_statement) @keyword.control
+(continue_statement) @keyword.control
 
 [
   "struct"

@@ -1481,3 +1481,58 @@ main() {{
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn wildcard_discard_empty_array_string_concat_and_threaded_interp_match_native() {
+    let dir = std::env::temp_dir().join("swan_refinements_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let swan_src = dir.join("main.swan");
+    let src = r#"
+import std.sync
+import std.time
+
+helper() -> Int { 7 }
+
+main() {
+    _ := helper()
+    _ := helper()
+
+    mut words: [String] := []
+    words.push("Swan" + " " + "Lang")
+    print(words[0])
+
+    ch := sync.chan_new()
+    h := sync.spawn(() => sync.chan_recv(ch) * 2)
+    time.sleep_ms(20)
+    sync.chan_send(ch, 21)
+    print(sync.join(h))
+}
+"#;
+    std::fs::write(&swan_src, src).unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interp runs");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("refinements.exe")
+    } else {
+        dir.join("refinements")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, false)
+        .expect("native compile succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert_eq!(native_out, "Swan Lang\n42\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

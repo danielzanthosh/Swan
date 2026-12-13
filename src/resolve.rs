@@ -119,6 +119,11 @@ impl<'a> Resolver<'a> {
         kind: DefKind,
         span: Span,
     ) -> DefId {
+        if self.interner.resolve(name) == "_" {
+            let def_id = self.alloc_def(name, kind, span);
+            self.map.node_to_def.insert(node_id, def_id);
+            return def_id;
+        }
         if let Some(current) = self.scopes.last()
             && let Some(&prev_id) = current.get(&name)
         {

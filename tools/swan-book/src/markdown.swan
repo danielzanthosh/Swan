@@ -61,8 +61,7 @@ strip_prefix(s: String, prefix: String) -> String {
 
 pub render_markdown(md: String) -> String {
     lines := strings.split(md, "\n")
-    mut chunks := [""]
-    _unused_pop := chunks.pop()
+    mut chunks: [String] := []
     mut in_code := false
     mut in_list := false
     mut in_table := false

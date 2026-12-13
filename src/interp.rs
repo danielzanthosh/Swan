@@ -1,6 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::Write;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 use crate::ast::*;
 use crate::resolve::{DefId, DefKind, ResolutionMap};
@@ -42,10 +44,7 @@ pub enum Value {
         frame_idx: usize,
         def_id: DefId,
     },
-    Future {
-        env: HashMap<DefId, Value>,
-        block: Block,
-    },
+    Future(i64),
     Unit,
 }
 
@@ -226,49 +225,101 @@ pub fn interpret_function<'a>(
             span: Span::new(crate::source::FileId(0), 0, 0),
         })?;
     let target_fn = fn_map[&fn_def];
-    let mut interp = Interpreter {
-        functions: fn_map,
-        resolution,
-        interner,
-        frames: Vec::new(),
-        tasks: HashMap::new(),
-        next_task_id: 1,
-        maps: HashMap::new(),
-        next_map_id: 1,
-        sockets: HashMap::new(),
-        listeners: HashMap::new(),
-        next_sock_id: 1,
-        boxes: HashMap::new(),
-        rcs: HashMap::new(),
-        chans: HashMap::new(),
-        mutexes: HashMap::new(),
-        next_mem_id: 1,
-        output,
-    };
-    interp.call_function(target_fn, Vec::new(), target_fn.span)
+    let fn_map_ref = &fn_map;
+    std::thread::scope(|scope| {
+        let shared = Arc::new(SharedRuntime {
+            next_id: AtomicI64::new(1),
+            tasks: Mutex::new(HashMap::new()),
+            futures: Mutex::new(HashMap::new()),
+            maps: Mutex::new(HashMap::new()),
+            sockets: Mutex::new(HashMap::new()),
+            listeners: Mutex::new(HashMap::new()),
+            boxes: Mutex::new(HashMap::new()),
+            rcs: Mutex::new(HashMap::new()),
+            chans: Mutex::new(HashMap::new()),
+            mutexes: Mutex::new(HashMap::new()),
+            child_output: Arc::new(Mutex::new(Vec::new())),
+        });
+        let mut interp = Interpreter {
+            functions: fn_map_ref,
+            resolution,
+            interner,
+            frames: Vec::new(),
+            shared: Arc::clone(&shared),
+            scope,
+            output: InterpOut::Direct(output),
+        };
+        let res = interp.call_function(target_fn, Vec::new(), target_fn.span);
+        interp.flush_child_output();
+        res
+    })
 }
 
-struct Interpreter<'a, 'w> {
-    functions: HashMap<DefId, &'a FnDecl>,
+enum InterpOut<'w> {
+    Direct(&'w mut dyn Write),
+    Buffered(Arc<Mutex<Vec<u8>>>),
+}
+
+impl Write for InterpOut<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            InterpOut::Direct(w) => w.write(buf),
+            InterpOut::Buffered(b) => {
+                b.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            InterpOut::Direct(w) => w.flush(),
+            InterpOut::Buffered(_) => Ok(()),
+        }
+    }
+}
+
+type SharedChan = Arc<(Mutex<VecDeque<i64>>, Condvar)>;
+type SharedMutex = Arc<(Mutex<(bool, i64)>, Condvar)>;
+
+struct SharedRuntime<'scope> {
+    next_id: AtomicI64,
+    tasks: Mutex<HashMap<i64, std::thread::ScopedJoinHandle<'scope, Result<Value, RuntimeError>>>>,
+    futures:
+        Mutex<HashMap<i64, std::thread::ScopedJoinHandle<'scope, Result<Value, RuntimeError>>>>,
+    maps: Mutex<HashMap<i64, HashMap<String, i64>>>,
+    sockets: Mutex<HashMap<i64, std::net::TcpStream>>,
+    listeners: Mutex<HashMap<i64, std::net::TcpListener>>,
+    boxes: Mutex<HashMap<i64, i64>>,
+    rcs: Mutex<HashMap<i64, (i64, i64)>>,
+    chans: Mutex<HashMap<i64, SharedChan>>,
+    mutexes: Mutex<HashMap<i64, SharedMutex>>,
+    child_output: Arc<Mutex<Vec<u8>>>,
+}
+
+struct Interpreter<'a, 'w, 'scope> {
+    functions: &'a HashMap<DefId, &'a FnDecl>,
     resolution: &'a ResolutionMap,
     interner: &'a StringInterner,
     frames: Vec<HashMap<DefId, Value>>,
-    tasks: HashMap<i64, Value>,
-    next_task_id: i64,
-    maps: HashMap<i64, HashMap<String, i64>>,
-    next_map_id: i64,
-    sockets: HashMap<i64, std::net::TcpStream>,
-    listeners: HashMap<i64, std::net::TcpListener>,
-    next_sock_id: i64,
-    boxes: HashMap<i64, i64>,
-    rcs: HashMap<i64, (i64, i64)>,
-    chans: HashMap<i64, std::collections::VecDeque<i64>>,
-    mutexes: HashMap<i64, i64>,
-    next_mem_id: i64,
-    output: &'w mut dyn Write,
+    shared: Arc<SharedRuntime<'scope>>,
+    scope: &'scope std::thread::Scope<'scope, 'a>,
+    output: InterpOut<'w>,
 }
 
-impl<'a, 'w> Interpreter<'a, 'w> {
+impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
+    fn alloc_id(&self) -> i64 {
+        self.shared.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn flush_child_output(&mut self) {
+        if let InterpOut::Direct(ref mut w) = self.output {
+            let buf = std::mem::take(&mut *self.shared.child_output.lock().unwrap());
+            if !buf.is_empty() {
+                let _ = w.write_all(&buf);
+            }
+        }
+    }
     fn current_frame_mut(&mut self) -> &mut HashMap<DefId, Value> {
         self.frames.last_mut().expect("active call frame")
     }
@@ -1117,10 +1168,31 @@ impl<'a, 'w> Interpreter<'a, 'w> {
             ExprKind::Unsafe(b) => self.eval_block(b),
             ExprKind::Async(b) => {
                 let env = self.frames.last().cloned().unwrap_or_default();
-                Ok(Flow::Value(Value::Future {
-                    env,
-                    block: b.clone(),
-                }))
+                let block = b.clone();
+                let id = self.alloc_id();
+                let functions = self.functions;
+                let resolution = self.resolution;
+                let interner = self.interner;
+                let shared = Arc::clone(&self.shared);
+                let scope = self.scope;
+                let handle = self.scope.spawn(move || {
+                    let out_buf = Arc::clone(&shared.child_output);
+                    let mut child = Interpreter {
+                        functions,
+                        resolution,
+                        interner,
+                        frames: vec![env],
+                        shared,
+                        scope,
+                        output: InterpOut::Buffered(out_buf),
+                    };
+                    match child.eval_block(&block)? {
+                        Flow::Value(v) | Flow::Return(v) => Ok(v),
+                        Flow::Break | Flow::Continue => Ok(Value::Unit),
+                    }
+                });
+                self.shared.futures.lock().unwrap().insert(id, handle);
+                Ok(Flow::Value(Value::Future(id)))
             }
             ExprKind::Await(inner) => {
                 let fval = match self.eval_expr(inner)? {
@@ -1128,14 +1200,20 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                     other => return Ok(other),
                 };
                 match fval {
-                    Value::Future { env, block } => {
-                        self.frames.push(env);
-                        let res = self.eval_block(&block);
-                        self.frames.pop();
-                        match res? {
-                            Flow::Value(v) | Flow::Return(v) => Ok(Flow::Value(v)),
-                            Flow::Break | Flow::Continue => Ok(Flow::Value(Value::Unit)),
-                        }
+                    Value::Future(id) => {
+                        let handle = self.shared.futures.lock().unwrap().remove(&id);
+                        let Some(h) = handle else {
+                            return Err(RuntimeError {
+                                message: format!("invalid future handle `{}`", id),
+                                span: expr.span,
+                            });
+                        };
+                        let val = h.join().map_err(|_| RuntimeError {
+                            message: "async task panicked".into(),
+                            span: expr.span,
+                        })??;
+                        self.flush_child_output();
+                        Ok(Flow::Value(val))
                     }
                     _ => unreachable!("typechecked Future"),
                 }
@@ -1230,7 +1308,7 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_nanos() as u64)
                         .unwrap_or(88172645463325252)
-                        ^ (self.next_task_id as u64).wrapping_mul(0x9e3779b97f4a7c15);
+                        ^ (self.alloc_id() as u64).wrapping_mul(0x9e3779b97f4a7c15);
                     if x == 0 {
                         x = 88172645463325252;
                     }
@@ -1446,33 +1524,64 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 _ => unreachable!(),
             },
             ("sync", "spawn") => {
-                let id = self.next_task_id;
-                self.next_task_id += 1;
-                self.tasks.insert(id, args.into_iter().next().unwrap());
+                let id = self.alloc_id();
+                let task_fn = args.into_iter().next().unwrap();
+                let functions = self.functions;
+                let resolution = self.resolution;
+                let interner = self.interner;
+                let shared = Arc::clone(&self.shared);
+                let scope = self.scope;
+                let handle = self.scope.spawn(move || {
+                    let out_buf = Arc::clone(&shared.child_output);
+                    let mut child = Interpreter {
+                        functions,
+                        resolution,
+                        interner,
+                        frames: Vec::new(),
+                        shared,
+                        scope,
+                        output: InterpOut::Buffered(out_buf),
+                    };
+                    child.invoke_value(task_fn, Vec::new(), span)
+                });
+                self.shared.tasks.lock().unwrap().insert(id, handle);
                 Ok(Value::Int(id))
             }
             ("sync", "join") => match args[0] {
                 Value::Int(id) => {
-                    let Some(task_fn) = self.tasks.remove(&id) else {
+                    let handle = self.shared.tasks.lock().unwrap().remove(&id);
+                    let Some(h) = handle else {
                         return Err(RuntimeError {
                             message: format!("invalid task handle `{}` in std.sync.join", id),
                             span,
                         });
                     };
-                    self.invoke_value(task_fn, Vec::new(), span)
+                    let val = h.join().map_err(|_| RuntimeError {
+                        message: "spawned thread panicked".into(),
+                        span,
+                    })??;
+                    self.flush_child_output();
+                    Ok(val)
                 }
                 _ => unreachable!(),
             },
             ("sync", "chan_new") => {
-                let id = self.next_mem_id;
-                self.next_mem_id += 1;
-                self.chans.insert(id, std::collections::VecDeque::new());
+                let id = self.alloc_id();
+                self.shared
+                    .chans
+                    .lock()
+                    .unwrap()
+                    .insert(id, Arc::new((Mutex::new(VecDeque::new()), Condvar::new())));
                 Ok(Value::Int(id))
             }
             ("sync", "chan_send") => match (&args[0], &args[1]) {
                 (Value::Int(id), Value::Int(val)) => {
-                    if let Some(q) = self.chans.get_mut(id) {
+                    let ch = self.shared.chans.lock().unwrap().get(id).cloned();
+                    if let Some(pair) = ch {
+                        let (lock, cv) = &*pair;
+                        let mut q = lock.lock().unwrap();
                         q.push_back(*val);
+                        cv.notify_one();
                     }
                     Ok(Value::Unit)
                 }
@@ -1480,74 +1589,104 @@ impl<'a, 'w> Interpreter<'a, 'w> {
             },
             ("sync", "chan_recv") => match args[0] {
                 Value::Int(id) => {
-                    let val = self
-                        .chans
-                        .get_mut(&id)
-                        .and_then(|q| q.pop_front())
-                        .unwrap_or(0);
+                    let ch = self.shared.chans.lock().unwrap().get(&id).cloned();
+                    let val = if let Some(pair) = ch {
+                        let (lock, cv) = &*pair;
+                        let mut q = lock.lock().unwrap();
+                        while q.is_empty() {
+                            q = cv.wait(q).unwrap();
+                        }
+                        q.pop_front().unwrap_or(0)
+                    } else {
+                        0
+                    };
                     Ok(Value::Int(val))
                 }
                 _ => unreachable!(),
             },
             ("sync", "mutex_new") => match args[0] {
                 Value::Int(val) => {
-                    let id = self.next_mem_id;
-                    self.next_mem_id += 1;
-                    self.mutexes.insert(id, val);
+                    let id = self.alloc_id();
+                    self.shared
+                        .mutexes
+                        .lock()
+                        .unwrap()
+                        .insert(id, Arc::new((Mutex::new((false, val)), Condvar::new())));
                     Ok(Value::Int(id))
                 }
                 _ => unreachable!(),
             },
             ("sync", "mutex_lock_get") => match args[0] {
-                Value::Int(id) => Ok(Value::Int(*self.mutexes.get(&id).unwrap_or(&0))),
+                Value::Int(id) => {
+                    let mu = self.shared.mutexes.lock().unwrap().get(&id).cloned();
+                    let val = if let Some(pair) = mu {
+                        let (lock, cv) = &*pair;
+                        let mut st = lock.lock().unwrap();
+                        while st.0 {
+                            st = cv.wait(st).unwrap();
+                        }
+                        st.0 = true;
+                        st.1
+                    } else {
+                        0
+                    };
+                    Ok(Value::Int(val))
+                }
                 _ => unreachable!(),
             },
             ("sync", "mutex_set_unlock") => match (&args[0], &args[1]) {
                 (Value::Int(id), Value::Int(val)) => {
-                    self.mutexes.insert(*id, *val);
+                    let mu = self.shared.mutexes.lock().unwrap().get(id).cloned();
+                    if let Some(pair) = mu {
+                        let (lock, cv) = &*pair;
+                        let mut st = lock.lock().unwrap();
+                        st.1 = *val;
+                        st.0 = false;
+                        cv.notify_one();
+                    }
                     Ok(Value::Unit)
                 }
                 _ => unreachable!(),
             },
             ("mem", "box_new") => match args[0] {
                 Value::Int(val) => {
-                    let id = self.next_mem_id;
-                    self.next_mem_id += 1;
-                    self.boxes.insert(id, val);
+                    let id = self.alloc_id();
+                    self.shared.boxes.lock().unwrap().insert(id, val);
                     Ok(Value::Int(id))
                 }
                 _ => unreachable!(),
             },
             ("mem", "box_get") => match args[0] {
-                Value::Int(id) => Ok(Value::Int(*self.boxes.get(&id).unwrap_or(&0))),
+                Value::Int(id) => Ok(Value::Int(
+                    *self.shared.boxes.lock().unwrap().get(&id).unwrap_or(&0),
+                )),
                 _ => unreachable!(),
             },
             ("mem", "box_set") => match (&args[0], &args[1]) {
                 (Value::Int(id), Value::Int(val)) => {
-                    self.boxes.insert(*id, *val);
+                    self.shared.boxes.lock().unwrap().insert(*id, *val);
                     Ok(Value::Unit)
                 }
                 _ => unreachable!(),
             },
             ("mem", "box_free") => match args[0] {
                 Value::Int(id) => {
-                    self.boxes.remove(&id);
+                    self.shared.boxes.lock().unwrap().remove(&id);
                     Ok(Value::Unit)
                 }
                 _ => unreachable!(),
             },
             ("mem", "rc_new") => match args[0] {
                 Value::Int(val) => {
-                    let id = self.next_mem_id;
-                    self.next_mem_id += 1;
-                    self.rcs.insert(id, (1, val));
+                    let id = self.alloc_id();
+                    self.shared.rcs.lock().unwrap().insert(id, (1, val));
                     Ok(Value::Int(id))
                 }
                 _ => unreachable!(),
             },
             ("mem", "rc_clone") => match args[0] {
                 Value::Int(id) => {
-                    if let Some((cnt, _)) = self.rcs.get_mut(&id) {
+                    if let Some((cnt, _)) = self.shared.rcs.lock().unwrap().get_mut(&id) {
                         *cnt += 1;
                     }
                     Ok(Value::Int(id))
@@ -1555,19 +1694,36 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 _ => unreachable!(),
             },
             ("mem", "rc_get") => match args[0] {
-                Value::Int(id) => Ok(Value::Int(self.rcs.get(&id).map(|(_, v)| *v).unwrap_or(0))),
+                Value::Int(id) => Ok(Value::Int(
+                    self.shared
+                        .rcs
+                        .lock()
+                        .unwrap()
+                        .get(&id)
+                        .map(|(_, v)| *v)
+                        .unwrap_or(0),
+                )),
                 _ => unreachable!(),
             },
             ("mem", "rc_count") => match args[0] {
-                Value::Int(id) => Ok(Value::Int(self.rcs.get(&id).map(|(c, _)| *c).unwrap_or(0))),
+                Value::Int(id) => Ok(Value::Int(
+                    self.shared
+                        .rcs
+                        .lock()
+                        .unwrap()
+                        .get(&id)
+                        .map(|(c, _)| *c)
+                        .unwrap_or(0),
+                )),
                 _ => unreachable!(),
             },
             ("mem", "rc_drop") => match args[0] {
                 Value::Int(id) => {
-                    if let Some((cnt, _)) = self.rcs.get_mut(&id) {
+                    let mut rcs = self.shared.rcs.lock().unwrap();
+                    if let Some((cnt, _)) = rcs.get_mut(&id) {
                         *cnt -= 1;
                         if *cnt <= 0 {
-                            self.rcs.remove(&id);
+                            rcs.remove(&id);
                         }
                     }
                     Ok(Value::Unit)
@@ -1575,14 +1731,13 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 _ => unreachable!(),
             },
             ("collections", "map_new") => {
-                let id = self.next_map_id;
-                self.next_map_id += 1;
-                self.maps.insert(id, HashMap::new());
+                let id = self.alloc_id();
+                self.shared.maps.lock().unwrap().insert(id, HashMap::new());
                 Ok(Value::Int(id))
             }
             ("collections", "map_set") => match (&args[0], &args[1], &args[2]) {
                 (Value::Int(id), Value::String(k), Value::Int(v)) => {
-                    if let Some(m) = self.maps.get_mut(id) {
+                    if let Some(m) = self.shared.maps.lock().unwrap().get_mut(id) {
                         m.insert(k.clone(), *v);
                     }
                     Ok(Value::Unit)
@@ -1592,8 +1747,16 @@ impl<'a, 'w> Interpreter<'a, 'w> {
             ("collections", "map_get") => match (&args[0], &args[1]) {
                 (Value::Int(id), Value::String(k)) => {
                     let opt_def = self.resolution.option_def.expect("Option");
-                    match self.maps.get(id).and_then(|m| m.get(k)) {
-                        Some(&v) => Ok(Value::Enum {
+                    let val = self
+                        .shared
+                        .maps
+                        .lock()
+                        .unwrap()
+                        .get(id)
+                        .and_then(|m| m.get(k))
+                        .copied();
+                    match val {
+                        Some(v) => Ok(Value::Enum {
                             def_id: opt_def,
                             variant: self.prelude_variant(opt_def, "Some"),
                             fields: vec![Value::Int(v)],
@@ -1609,26 +1772,45 @@ impl<'a, 'w> Interpreter<'a, 'w> {
             },
             ("collections", "map_has") => match (&args[0], &args[1]) {
                 (Value::Int(id), Value::String(k)) => Ok(Value::Bool(
-                    self.maps.get(id).is_some_and(|m| m.contains_key(k)),
+                    self.shared
+                        .maps
+                        .lock()
+                        .unwrap()
+                        .get(id)
+                        .is_some_and(|m| m.contains_key(k)),
                 )),
                 _ => unreachable!(),
             },
             ("collections", "map_remove") => match (&args[0], &args[1]) {
                 (Value::Int(id), Value::String(k)) => Ok(Value::Bool(
-                    self.maps.get_mut(id).is_some_and(|m| m.remove(k).is_some()),
+                    self.shared
+                        .maps
+                        .lock()
+                        .unwrap()
+                        .get_mut(id)
+                        .is_some_and(|m| m.remove(k).is_some()),
                 )),
                 _ => unreachable!(),
             },
             ("collections", "map_len") => match &args[0] {
                 Value::Int(id) => Ok(Value::Int(
-                    self.maps.get(id).map(|m| m.len() as i64).unwrap_or(0),
+                    self.shared
+                        .maps
+                        .lock()
+                        .unwrap()
+                        .get(id)
+                        .map(|m| m.len() as i64)
+                        .unwrap_or(0),
                 )),
                 _ => unreachable!(),
             },
             ("collections", "map_keys") => match &args[0] {
                 Value::Int(id) => {
                     let mut keys: Vec<String> = self
+                        .shared
                         .maps
+                        .lock()
+                        .unwrap()
                         .get(id)
                         .map(|m| m.keys().cloned().collect())
                         .unwrap_or_default();
@@ -1720,9 +1902,8 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                     let res_def = self.resolution.result_def.expect("Result");
                     match std::net::TcpListener::bind((host.as_str(), *port as u16)) {
                         Ok(listener) => {
-                            let id = self.next_sock_id;
-                            self.next_sock_id += 1;
-                            self.listeners.insert(id, listener);
+                            let id = self.alloc_id();
+                            self.shared.listeners.lock().unwrap().insert(id, listener);
                             Ok(Value::Enum {
                                 def_id: res_def,
                                 variant: self.prelude_variant(res_def, "Ok"),
@@ -1741,12 +1922,15 @@ impl<'a, 'w> Interpreter<'a, 'w> {
             ("net", "tcp_accept") => match args[0] {
                 Value::Int(id) => {
                     let res_def = self.resolution.result_def.expect("Result");
-                    if let Some(listener) = self.listeners.get(&id) {
+                    let listener_res = {
+                        let listeners = self.shared.listeners.lock().unwrap();
+                        listeners.get(&id).map(|l| l.try_clone())
+                    };
+                    if let Some(Ok(listener)) = listener_res {
                         match listener.accept() {
                             Ok((stream, _)) => {
-                                let sid = self.next_sock_id;
-                                self.next_sock_id += 1;
-                                self.sockets.insert(sid, stream);
+                                let sid = self.alloc_id();
+                                self.shared.sockets.lock().unwrap().insert(sid, stream);
                                 Ok(Value::Enum {
                                     def_id: res_def,
                                     variant: self.prelude_variant(res_def, "Ok"),
@@ -1774,9 +1958,8 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                     let res_def = self.resolution.result_def.expect("Result");
                     match std::net::TcpStream::connect((host.as_str(), *port as u16)) {
                         Ok(stream) => {
-                            let id = self.next_sock_id;
-                            self.next_sock_id += 1;
-                            self.sockets.insert(id, stream);
+                            let id = self.alloc_id();
+                            self.shared.sockets.lock().unwrap().insert(id, stream);
                             Ok(Value::Enum {
                                 def_id: res_def,
                                 variant: self.prelude_variant(res_def, "Ok"),
@@ -1796,7 +1979,7 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 (Value::Int(id), Value::String(data)) => {
                     use std::io::Write as _;
                     let res_def = self.resolution.result_def.expect("Result");
-                    if let Some(stream) = self.sockets.get_mut(id) {
+                    if let Some(stream) = self.shared.sockets.lock().unwrap().get_mut(id) {
                         match stream.write(data.as_bytes()) {
                             Ok(n) => Ok(Value::Enum {
                                 def_id: res_def,
@@ -1823,7 +2006,7 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 (Value::Int(id), Value::Int(max_bytes)) => {
                     use std::io::Read as _;
                     let res_def = self.resolution.result_def.expect("Result");
-                    if let Some(stream) = self.sockets.get_mut(id) {
+                    if let Some(stream) = self.shared.sockets.lock().unwrap().get_mut(id) {
                         let mut buf = vec![0u8; (*max_bytes).max(0) as usize];
                         match stream.read(&mut buf) {
                             Ok(n) => Ok(Value::Enum {
@@ -1851,8 +2034,8 @@ impl<'a, 'w> Interpreter<'a, 'w> {
             },
             ("net", "tcp_close") => match &args[0] {
                 Value::Int(id) => {
-                    self.sockets.remove(id);
-                    self.listeners.remove(id);
+                    self.shared.sockets.lock().unwrap().remove(id);
+                    self.shared.listeners.lock().unwrap().remove(id);
                     Ok(Value::Unit)
                 }
                 _ => unreachable!(),
@@ -2207,6 +2390,7 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 _ => unreachable!(),
             },
             (Value::String(a), Value::String(b)) => match op {
+                BinaryOp::Add => Ok(Value::String(format!("{}{}", a, b))),
                 BinaryOp::Eq => Ok(Value::Bool(a == b)),
                 BinaryOp::Ne => Ok(Value::Bool(a != b)),
                 _ => unreachable!(),

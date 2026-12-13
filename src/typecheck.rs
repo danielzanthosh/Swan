@@ -1111,12 +1111,18 @@ impl<'a> TypeChecker<'a> {
             }
             ExprKind::ArrayLit(elems) => {
                 if elems.is_empty() {
-                    self.diags.push(Diagnostic::error(
-                        "E0308",
-                        "cannot infer element type of empty array `[]`",
-                        expr.span,
-                    ));
-                    self.types.error
+                    if let Some(h) = hint
+                        && let Type::Array(elem) = self.types.get(h).clone()
+                    {
+                        self.types.alloc(Type::Array(elem))
+                    } else {
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            "cannot infer element type of empty array `[]`",
+                            expr.span,
+                        ));
+                        self.types.error
+                    }
                 } else {
                     let first_ty = self.check_expr(&elems[0]);
                     for e in &elems[1..] {
@@ -1710,7 +1716,9 @@ impl<'a> TypeChecker<'a> {
         }
         match op {
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
-                if lty == rty && (lty == self.types.int || lty == self.types.float) {
+                if op == BinaryOp::Add && lty == self.types.string && rty == self.types.string {
+                    self.types.string
+                } else if lty == rty && (lty == self.types.int || lty == self.types.float) {
                     lty
                 } else {
                     self.diags.push(Diagnostic::error(

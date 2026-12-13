@@ -24,8 +24,7 @@ build_book(book_dir: String) -> Result<String, String> {
     template := fs.read_file(tpl_path)?
 
     lines := strings.split(manifest, "\n")
-    mut items := [""]
-    _unused_pop := items.pop()
+    mut items: [String] := []
     for raw in lines {
         line := strings.trim(strings.replace(raw, "\r", ""))
         if line == "" {
@@ -70,13 +69,13 @@ run_snippet(code: String) -> String {
     } else {
         "sh -c 'swan run \(tmp_src) > \(tmp_out) 2>&1'"
     }
-    exec_res := process.exec(cmd)
+    _ := process.exec(cmd)
     output := match fs.read_file(tmp_out) {
         Ok(text) => text,
         Err(e) => "Failed to read output: \(e)",
     }
-    rm1 := fs.remove_file(tmp_src)
-    rm2 := fs.remove_file(tmp_out)
+    _ := fs.remove_file(tmp_src)
+    _ := fs.remove_file(tmp_out)
     if strings.trim(output) == "" {
         return "(no output)"
     }

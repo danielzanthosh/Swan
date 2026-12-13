@@ -87,7 +87,7 @@
       "patterns": [
         {
           "name": "keyword.control.swan",
-          "match": "\\b(if|else|match|while|for|in|loop|return|break|continue)\\b"
+          "match": "\\b(if|else|let|match|while|for|in|loop|return|break|continue)\\b"
         },
         {
           "name": "keyword.declaration.swan",
@@ -95,7 +95,7 @@
         },
         {
           "name": "storage.modifier.swan",
-          "match": "\\b(mut|self|unsafe|async|await)\\b"
+          "match": "\\b(mut|own|self|unsafe|async|await)\\b"
         }
       ]
     },
@@ -107,7 +107,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.swan",
-          "match": "\\b(Int|Float|Bool|Char|String|Unit|Never|Option|Result)\\b"
+          "match": "\\b(Int|Float|Bool|Char|String|Unit|Never|Option|Result|Future)\\b"
         },
         {
           "name": "entity.name.type.swan",

@@ -51,6 +51,8 @@ cargo install --path .
 
 ## Documentation
 
+- **[The Swan Programming Language (HTML Book)](docs/book/index.html)** — Classic mdBook-style interactive guide covering syntax, ownership, traits, standard library, and tooling.
+
 ### Language Specification (v0.1 Draft)
 - [Overview](docs/specification/overview.md)
 - [Lexical Structure](docs/specification/lexical-structure.md)

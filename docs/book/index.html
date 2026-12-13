@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Swan Programming Language</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --fg: #2b2f36;
+      --sidebar-bg: #fafafa;
+      --sidebar-border: #e5e7eb;
+      --sidebar-fg: #374151;
+      --sidebar-active: #0f62fe;
+      --code-bg: #f6f7f9;
+      --code-border: #e5e7eb;
+      --inline-code-bg: #f1f3f5;
+      --link: #0f62fe;
+      --blockquote-bg: #f0f6ff;
+      --blockquote-border: #0f62fe;
+      --warn-bg: #fff8e6;
+      --warn-border: #d97706;
+      --table-border: #e5e7eb;
+      --table-head: #f8fafc;
+      --muted: #6b7280;
+      --kw: #9d174d;
+      --ty: #0369a1;
+      --str: #15803d;
+      --num: #b45309;
+      --cmt: #6b7280;
+      --fn: #6d28d9;
+    }
+
+    html[data-theme="rust"] {
+      --bg: #e1e1db;
+      --fg: #262625;
+      --sidebar-bg: #d6d6cf;
+      --sidebar-border: #c5c5bd;
+      --sidebar-fg: #262625;
+      --sidebar-active: #9a3412;
+      --code-bg: #ebeae4;
+      --code-border: #cfcfc6;
+      --inline-code-bg: #d9d8d0;
+      --link: #9a3412;
+      --blockquote-bg: #ebe7dc;
+      --blockquote-border: #9a3412;
+      --warn-bg: #efe5cc;
+      --warn-border: #b45309;
+      --table-border: #c5c5bd;
+      --table-head: #dad9d1;
+      --muted: #57534e;
+    }
+
+    html[data-theme="coal"] {
+      --bg: #141617;
+      --fg: #d4d7dc;
+      --sidebar-bg: #1b1e20;
+      --sidebar-border: #2a2f33;
+      --sidebar-fg: #b7bec7;
+      --sidebar-active: #60a5fa;
+      --code-bg: #1d2023;
+      --code-border: #2c3136;
+      --inline-code-bg: #23272b;
+      --link: #60a5fa;
+      --blockquote-bg: #172130;
+      --blockquote-border: #3b82f6;
+      --warn-bg: #292013;
+      --warn-border: #f59e0b;
+      --table-border: #2a2f33;
+      --table-head: #1f2326;
+      --muted: #9ca3af;
+      --kw: #f472b6;
+      --ty: #38bdf8;
+      --str: #4ade80;
+      --num: #fbbf24;
+      --cmt: #9ca3af;
+      --fn: #c084fc;
+    }
+
+    html[data-theme="navy"] {
+      --bg: #161923;
+      --fg: #d5dce6;
+      --sidebar-bg: #1c202d;
+      --sidebar-border: #2a3042;
+      --sidebar-fg: #b8c2d1;
+      --sidebar-active: #7dd3fc;
+      --code-bg: #1e2331;
+      --code-border: #2d3448;
+      --inline-code-bg: #252b3b;
+      --link: #7dd3fc;
+      --blockquote-bg: #192438;
+      --blockquote-border: #38bdf8;
+      --warn-bg: #2a2217;
+      --warn-border: #fbbf24;
+      --table-border: #2a3042;
+      --table-head: #202534;
+      --muted: #94a3b8;
+      --kw: #f472b6;
+      --ty: #38bdf8;
+      --str: #4ade80;
+      --num: #fbbf24;
+      --cmt: #94a3b8;
+      --fn: #c084fc;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Open Sans", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.68;
+      font-size: 16px;
+    }
+
+    .layout {
+      display: flex;
+      min-height: 100vh;
+    }
+
+    .sidebar {
+      width: 300px;
+      flex-shrink: 0;
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--sidebar-border);
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      overflow-y: auto;
+      padding: 18px 14px 40px;
+      transition: transform 0.2s ease;
+      z-index: 20;
+    }
+
+    .sidebar-header {
+      padding: 4px 8px 12px;
+      border-bottom: 1px solid var(--sidebar-border);
+      margin-bottom: 12px;
+    }
+
+    .sidebar-title {
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+
+    .sidebar-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .search-box {
+      width: 100%;
+      padding: 7px 10px;
+      margin: 8px 0 12px;
+      border-radius: 6px;
+      border: 1px solid var(--sidebar-border);
+      background: var(--bg);
+      color: var(--fg);
+      font-size: 13px;
+    }
+
+    .nav-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .nav-item {
+      margin: 2px 0;
+    }
+
+    .nav-link {
+      display: block;
+      padding: 6px 10px;
+      border-radius: 6px;
+      color: var(--sidebar-fg);
+      text-decoration: none;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    .nav-link:hover {
+      background: var(--inline-code-bg);
+    }
+
+    .nav-link.active {
+      color: var(--sidebar-active);
+      font-weight: 600;
+      background: var(--inline-code-bg);
+    }
+
+    .main {
+      margin-left: 300px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: var(--bg);
+      border-bottom: 1px solid var(--sidebar-border);
+      padding: 10px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .menu-btn {
+      display: none;
+      background: var(--code-bg);
+      color: var(--fg);
+      border: 1px solid var(--code-border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+
+    .book-title-bar {
+      font-weight: 600;
+      font-size: 15px;
+      color: var(--muted);
+    }
+
+    .theme-group {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .theme-btn {
+      background: var(--code-bg);
+      color: var(--fg);
+      border: 1px solid var(--code-border);
+      border-radius: 6px;
+      padding: 4px 9px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .theme-btn.active {
+      border-color: var(--sidebar-active);
+      color: var(--sidebar-active);
+      font-weight: 600;
+    }
+
+    .content {
+      max-width: 800px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 36px 28px 64px;
+    }
+
+    h1 { font-size: 2rem; margin: 0 0 18px; line-height: 1.25; border-bottom: 1px solid var(--sidebar-border); padding-bottom: 10px; }
+    h2 { font-size: 1.45rem; margin: 34px 0 12px; line-height: 1.3; }
+    h3 { font-size: 1.15rem; margin: 24px 0 8px; }
+    p { margin: 0 0 15px; }
+    ul, ol { margin: 0 0 16px; padding-left: 24px; }
+    li { margin: 5px 0; }
+    a { color: var(--link); }
+
+    code {
+      font-family: "JetBrains Mono", "Fira Code", Consolas, "Courier New", monospace;
+      font-size: 0.88em;
+      background: var(--inline-code-bg);
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+
+    pre {
+      position: relative;
+      background: var(--code-bg);
+      border: 1px solid var(--code-border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      margin: 14px 0 20px;
+      line-height: 1.52;
+    }
+
+    pre code {
+      background: transparent;
+      padding: 0;
+      font-size: 0.9em;
+    }
+
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--code-border);
+      background: var(--bg);
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .copy-btn:hover { color: var(--fg); }
+
+    .callout {
+      background: var(--blockquote-bg);
+      border-left: 4px solid var(--blockquote-border);
+      padding: 12px 16px;
+      border-radius: 0 6px 6px 0;
+      margin: 16px 0 20px;
+    }
+
+    .callout.warn {
+      background: var(--warn-bg);
+      border-left-color: var(--warn-border);
+    }
+
+    .callout-title {
+      font-weight: 700;
+      margin-bottom: 4px;
+      font-size: 0.95em;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 22px;
+      font-size: 0.94em;
+    }
+
+    th, td {
+      border: 1px solid var(--table-border);
+      padding: 8px 12px;
+      text-align: left;
+    }
+
+    th {
+      background: var(--table-head);
+      font-weight: 600;
+    }
+
+    .pager {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 48px;
+      padding-top: 20px;
+      border-top: 1px solid var(--sidebar-border);
+      gap: 12px;
+    }
+
+    .pager-btn {
+      background: var(--code-bg);
+      border: 1px solid var(--code-border);
+      color: var(--fg);
+      border-radius: 8px;
+      padding: 10px 16px;
+      cursor: pointer;
+      font-size: 14px;
+      text-align: left;
+      min-width: 140px;
+    }
+
+    .pager-btn:hover:not(:disabled) {
+      border-color: var(--sidebar-active);
+      color: var(--sidebar-active);
+    }
+
+    .pager-btn:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    .tok-kw { color: var(--kw); font-weight: 600; }
+    .tok-ty { color: var(--ty); }
+    .tok-str { color: var(--str); }
+    .tok-num { color: var(--num); }
+    .tok-cmt { color: var(--cmt); font-style: italic; }
+    .tok-fn { color: var(--fn); }
+
+    @media (max-width: 860px) {
+      .sidebar { transform: translateX(-100%); }
+      .sidebar.open { transform: translateX(0); }
+      .main { margin-left: 0; }
+      .menu-btn { display: inline-block; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-title">The Swan Programming Language</div>
+        <div class="sidebar-sub">Version 0.1.0 &middot; Official Guide</div>
+      </div>
+      <input class="search-box" id="nav-search" type="search" placeholder="Filter chapters..." />
+      <ul class="nav-list" id="nav-list"></ul>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="menu-btn" id="menu-btn" aria-label="Toggle Menu">&#9776;</button>
+          <span class="book-title-bar">The Swan Programming Language</span>
+        </div>
+        <div class="theme-group">
+          <button class="theme-btn" data-theme="light">Light</button>
+          <button class="theme-btn" data-theme="rust">Rust</button>
+          <button class="theme-btn" data-theme="coal">Coal</button>
+          <button class="theme-btn" data-theme="navy">Navy</button>
+        </div>
+      </header>
+
+      <main class="content" id="chapter-content"></main>
+    </div>
+  </div>
+
+  <script>
+    const CHAPTERS = [
+      {
+        id: "intro",
+        title: "Introduction",
+        html: `
+          <h1>The Swan Programming Language</h1>
+          <p><strong>Write at the level you think. Control at the level you need.</strong></p>
+          <p>Welcome to <em>The Swan Programming Language</em>, the official guide to Swan 0.1.0. Swan is a statically typed, multi-paradigm, ownership-safe programming language designed to combine clean, readable syntax with deterministic memory management and native compilation.</p>
+
+          <h2>Who Swan Is For</h2>
+          <ul>
+            <li><strong>Application &amp; CLI developers</strong> who want fast iteration with <code>swan run</code> and standalone native executables with <code>swan build</code>.</li>
+            <li><strong>Systems programmers</strong> who want deterministic ownership, NLL-style borrow checking, and zero mandatory garbage collection.</li>
+            <li><strong>Learners</strong> who want progressive complexity: borrow-by-default functions let you write clear code right away, while <code>own</code>, <code>mut</code>, and <code>&amp;T</code> / <code>&amp;mut T</code> give full control when needed.</li>
+          </ul>
+
+          <h2>Two Execution Backends, One Semantics</h2>
+          <p>Every Swan program can run via:</p>
+          <ul>
+            <li><code>swan run</code> &mdash; fast tree-walking interpreter for instant feedback.</li>
+            <li><code>swan build</code> / <code>swanc</code> &mdash; native executable compilation (C11 via system <code>gcc</code>/<code>clang</code>/<code>cc</code>) with <code>-g</code> debug symbols in debug builds and <code>-O2</code> in release builds.</li>
+            <li><code>swanc --emit llvm-ir</code> &mdash; target-independent textual LLVM IR emission.</li>
+          </ul>
+        `
+      },
+      {
+        id: "getting-started",
+        title: "1. Getting Started",
+        html: `
+          <h1>1. Getting Started</h1>
+          <h2>Installing Swan</h2>
+          <p>Build and install the <code>swan</code> package manager/build tool and <code>swanc</code> compiler from the repository root:</p>
+          <pre><code class="language-bash">cargo install --path .</code></pre>
+
+          <h2>Hello, World!</h2>
+          <p>Create a new pure-Swan project with <code>swan new</code>:</p>
+          <pre><code class="language-bash">swan new hello_swan
+cd hello_swan
+swan run</code></pre>
+          <p>This generates <code>swan.toml</code>, <code>src/main.swan</code>, and <code>tests/basic_test.swan</code>:</p>
+          <pre><code class="language-swan">greet(who: String) -> String {
+    "Hello from \\(who)!"
+}
+
+main() {
+    print(greet("hello_swan"))
+}</code></pre>
+
+          <h2>Building a Native Executable</h2>
+          <pre><code class="language-bash">swan build --release
+./build/release/hello_swan</code></pre>
+
+          <h2>Essential CLI Commands</h2>
+          <table>
+            <thead><tr><th>Command</th><th>Purpose</th></tr></thead>
+            <tbody>
+              <tr><td><code>swan new &lt;name&gt;</code></td><td>Create a new Swan project</td></tr>
+              <tr><td><code>swan init</code></td><td>Initialize <code>swan.toml</code> in an existing directory</td></tr>
+              <tr><td><code>swan run [file]</code></td><td>Run the project or a single <code>.swan</code> file</td></tr>
+              <tr><td><code>swan build [--release]</code></td><td>Compile to a native executable in <code>build/</code></td></tr>
+              <tr><td><code>swan check</code></td><td>Typecheck and borrow-check without running</td></tr>
+              <tr><td><code>swan test [filter]</code></td><td>Discover and run <code>test_*</code> functions</td></tr>
+              <tr><td><code>swan fmt [--check]</code></td><td>Format Swan source files</td></tr>
+              <tr><td><code>swan doc</code></td><td>Generate Markdown API docs in <code>build/doc/</code></td></tr>
+              <tr><td><code>swan clean</code></td><td>Remove the <code>build/</code> directory</td></tr>
+            </tbody>
+          </table>
+        `
+      },
+      {
+        id: "concepts",
+        title: "2. Common Concepts",
+        html: `
+          <h1>2. Common Programming Concepts</h1>
+          <h2>Variables &amp; Mutability</h2>
+          <p>Variables are declared with <code>:=</code> and are <strong>immutable by default</strong>. Use <code>mut</code> when a binding needs to change:</p>
+          <pre><code class="language-swan">main() {
+    name := "Swan"
+    age: Int := 1
+    mut score := 100
+    score += 50
+    print("\\(name) v\\(age) score=\\(score)")
+}</code></pre>
+
+          <h2>Primitive Types</h2>
+          <table>
+            <thead><tr><th>Type</th><th>Description</th><th>Example</th></tr></thead>
+            <tbody>
+              <tr><td><code>Int</code></td><td>64-bit signed integer</td><td><code>42</code>, <code>0xff</code>, <code>1_000</code></td></tr>
+              <tr><td><code>Float</code></td><td>64-bit IEEE 754 float</td><td><code>3.14</code>, <code>1.5e-2</code></td></tr>
+              <tr><td><code>Bool</code></td><td>Boolean</td><td><code>true</code>, <code>false</code></td></tr>
+              <tr><td><code>Char</code></td><td>Unicode scalar value</td><td><code>'A'</code>, <code>'\\n'</code></td></tr>
+              <tr><td><code>String</code></td><td>UTF-8 string with <code>\\(...)</code> interpolation</td><td><code>"Hi \\(name)"</code></td></tr>
+              <tr><td><code>Unit</code></td><td>Empty type <code>()</code></td><td><code>()</code></td></tr>
+            </tbody>
+          </table>
+
+          <h2>Explicit Type Conversions</h2>
+          <p>Swan never performs silent numeric coercions. Use explicit <code>as</code> casts or conversion methods:</p>
+          <pre><code class="language-swan">main() {
+    a := 7 as Float         // 7.0
+    b := 3.9 as Int         // 3 (truncates)
+    c := 'A' as Int         // 65
+    d := 66 as Char         // 'B'
+    s := 42.to_string()     // "42"
+    f := 42.to_float()      // 42.0
+
+    match " -123 ".parse_int() {
+        Some(n) => print(n),
+        None => print(0),
+    }
+}</code></pre>
+
+          <h2>Functions &amp; Control Flow</h2>
+          <p>The last expression in a block is its implicit return value. <code>if</code> / <code>else</code> is an expression:</p>
+          <pre><code class="language-swan">factorial(n: Int) -> Int {
+    if n <= 1 {
+        return 1
+    }
+    n * factorial(n - 1)
+}
+
+main() {
+    label := if factorial(5) == 120 { "ok" } else { "bad" }
+    print(label)
+
+    for i in 1..=5 {
+        if i == 3 { continue }
+        print(i)
+    }
+}</code></pre>
+        `
+      },
+      {
+        id: "ownership",
+        title: "3. Ownership & Borrowing",
+        html: `
+          <h1>3. Understanding Ownership &amp; Borrowing</h1>
+          <p>Swan enforces memory safety at compile time with <strong>Adaptive Ownership</strong>: the compiler infers borrows when unambiguous and requires explicit intent for moves and mutations.</p>
+
+          <h2>Parameter Passing Modes</h2>
+          <ul>
+            <li><strong>Borrow by default (<code>s: String</code>)</strong>: Read-only borrow. The caller keeps ownership; the callee cannot move out of <code>s</code> (<code>E0383</code>).</li>
+            <li><strong>Mutable borrow (<code>mut x: Int</code>)</strong>: Exclusive mutable borrow. Caller must pass a mutable binding (<code>E0384</code>), and aliasing in the same call is rejected (<code>E0502</code>).</li>
+            <li><strong>Ownership transfer (<code>own s: String</code>)</strong>: Moves ownership into the callee. Using <code>s</code> afterward is rejected (<code>E0382</code>) unless re-initialized.</li>
+          </ul>
+          <pre><code class="language-swan">log(s: String) {
+    print(s)
+}
+
+consume(own s: String) {
+    print(s)
+}
+
+main() {
+    msg := "Hello"
+    log(msg)      // OK: borrowed
+    consume(msg)  // OK: moved
+    // print(msg) // ERROR E0382: use of moved value
+}</code></pre>
+
+          <h2>First-Class References (<code>&amp;T</code> and <code>&amp;mut T</code>)</h2>
+          <p>You can also take explicit shared (<code>&amp;x</code>) or exclusive mutable (<code>&amp;mut x</code>) references, dereference with <code>*r</code>, and access struct fields directly through references via auto-deref:</p>
+          <pre><code class="language-swan">bump(p: &amp;mut Int) {
+    *p += 5
+}
+
+main() {
+    mut x := 10
+    r1 := &amp;x
+    print(*r1)     // r1's last use (NLL ends borrow here)
+
+    r2 := &amp;mut x   // OK: r1 is no longer live
+    bump(r2)
+    print(x)       // 15
+}</code></pre>
+
+          <div class="callout warn">
+            <div class="callout-title">Borrow Checker Rules</div>
+            Swan's CFG-based NLL borrow checker rejects overlapping mutable/shared borrows (<code>E0502</code>), moving a borrowed value (<code>E0505</code>), mutating a borrowed value (<code>E0506</code>), and returning references to local variables (<code>E0515</code>).
+          </div>
+        `
+      },
+      {
+        id: "structs-enums",
+        title: "4. Structs, Enums & Match",
+        html: `
+          <h1>4. Structs, Enums &amp; Pattern Matching</h1>
+          <h2>Structs &amp; Methods</h2>
+          <pre><code class="language-swan">struct Point {
+    x: Int,
+    y: Int,
+}
+
+impl Point {
+    sum(self) -> Int {
+        self.x + self.y
+    }
+
+    translate(mut self, dx: Int, dy: Int) {
+        self.x += dx
+        self.y += dy
+    }
+}</code></pre>
+
+          <h2>Enums &amp; Exhaustive <code>match</code></h2>
+          <p>Enums can carry associated data, and <code>match</code> is checked for exhaustiveness at compile time:</p>
+          <pre><code class="language-swan">enum Status {
+    Pending,
+    Failed(msg: String),
+}
+
+describe(s: Status) -> String {
+    match s {
+        Status.Pending => "waiting",
+        Status.Failed(m) => "error: \\(m)",
+    }
+}</code></pre>
+        `
+      },
+      {
+        id: "collections-errors",
+        title: "5. Collections, Closures & Errors",
+        html: `
+          <h1>5. Collections, Closures &amp; Error Handling</h1>
+          <h2>Arrays &amp; Tuples</h2>
+          <pre><code class="language-swan">main() {
+    mut nums := [10, 20, 30]
+    nums.push(40)
+    print(nums.len())       // 4
+    print(nums.is_empty())  // false
+    if Some(last) := nums.pop() { } // use match for Option
+    pair := ("Swan", 1)
+    print(pair.0)
+}</code></pre>
+
+          <h2>Closures &amp; Pipelines</h2>
+          <p>Closures capture enclosing bindings and compile to native function-plus-environment structs:</p>
+          <pre><code class="language-swan">apply(f: (Int) -> Int, x: Int) -> Int {
+    f(x)
+}
+
+main() {
+    factor := 3
+    mul := (x: Int) => x * factor
+    print(apply(mul, 4))             // 12
+    print(5 |> ((n: Int) => n + 2))  // 7
+}</code></pre>
+
+          <h2>Error Handling with <code>Option</code>, <code>Result</code>, and <code>?</code></h2>
+          <pre><code class="language-swan">safe_div(a: Int, b: Int) -> Result&lt;Int, String&gt; {
+    if b == 0 {
+        return Err("division by zero")
+    }
+    Ok(a / b)
+}
+
+compute(a: Int, b: Int) -> Result&lt;Int, String&gt; {
+    q := safe_div(a, b)?
+    Ok(q + 1)
+}</code></pre>
+        `
+      },
+      {
+        id: "generics-traits",
+        title: "6. Generics, Traits & Drop",
+        html: `
+          <h1>6. Generics, Traits &amp; <code>Drop</code></h1>
+          <h2>Generic Structs, Enums &amp; Functions</h2>
+          <pre><code class="language-swan">struct Box&lt;T&gt; {
+    val: T,
+}
+
+impl Box&lt;T&gt; {
+    get(self) -> T {
+        self.val
+    }
+}
+
+main() {
+    b := Box { val: 42 } // infers Box&lt;Int&gt;
+    print(b.get())
+}</code></pre>
+
+          <h2>Traits &amp; Generic Trait Bounds</h2>
+          <pre><code class="language-swan">trait Show {
+    show(self) -> String
+}
+
+struct Tag {
+    name: String,
+}
+
+impl Show for Tag {
+    show(self) -> String {
+        "tag:\\(self.name)"
+    }
+}
+
+print_shown&lt;T: Show&gt;(x: T) {
+    print(x.show())
+}</code></pre>
+
+          <h2>Deterministic Resource Destruction (<code>Drop</code>)</h2>
+          <p>Types implementing <code>Drop</code> run <code>drop(mut self)</code> automatically at scope exit in reverse declaration order (LIFO):</p>
+          <pre><code class="language-swan">struct Guard {
+    label: String,
+}
+
+impl Drop for Guard {
+    drop(mut self) {
+        print("drop:\\(self.label)")
+    }
+}</code></pre>
+        `
+      },
+      {
+        id: "stdlib-packages",
+        title: "7. Standard Library & Packages",
+        html: `
+          <h1>7. Modules, Packages &amp; Standard Library</h1>
+          <h2>Package Management</h2>
+          <p>Manage dependencies in <code>swan.toml</code> and <code>swan.lock</code>:</p>
+          <pre><code class="language-bash">swan add utils --path ../utils
+swan remove utils</code></pre>
+
+          <h2>Built-in Standard Library (<code>import std.*</code>)</h2>
+          <table>
+            <thead><tr><th>Module</th><th>Functions</th></tr></thead>
+            <tbody>
+              <tr><td><code>std.io</code></td><td><code>read_line</code>, <code>read_int</code>, <code>read_float</code>, <code>write</code>, <code>eprint</code></td></tr>
+              <tr><td><code>std.math</code></td><td><code>abs</code>, <code>abs_f</code>, <code>min</code>, <code>max</code>, <code>clamp</code>, <code>pow</code>, <code>sqrt</code>, <code>floor</code>, <code>ceil</code>, <code>sin</code>, <code>cos</code>, <code>log</code>, <code>pi</code>, <code>e</code>, <code>rand_int</code></td></tr>
+              <tr><td><code>std.strings</code></td><td><code>trim</code>, <code>to_upper</code>, <code>to_lower</code>, <code>contains</code>, <code>starts_with</code>, <code>ends_with</code>, <code>replace</code>, <code>split</code>, <code>join</code></td></tr>
+              <tr><td><code>std.collections</code></td><td><code>map_new</code>, <code>map_set</code>, <code>map_get</code>, <code>map_has</code>, <code>map_remove</code>, <code>map_len</code>, <code>map_keys</code></td></tr>
+              <tr><td><code>std.fs</code></td><td><code>read_file</code>, <code>write_file</code>, <code>exists</code>, <code>create_dir</code>, <code>remove_file</code></td></tr>
+              <tr><td><code>std.env</code></td><td><code>args</code>, <code>var</code>, <code>current_dir</code></td></tr>
+              <tr><td><code>std.time</code></td><td><code>now_ms</code>, <code>sleep_ms</code></td></tr>
+              <tr><td><code>std.sync</code></td><td><code>spawn</code>, <code>join</code> (OS-thread concurrency in native builds)</td></tr>
+              <tr><td><code>std.process</code></td><td><code>exec</code></td></tr>
+              <tr><td><code>std.net</code></td><td><code>tcp_connect</code>, <code>tcp_write</code>, <code>tcp_read</code>, <code>tcp_close</code></td></tr>
+            </tbody>
+          </table>
+        `
+      },
+      {
+        id: "tooling",
+        title: "8. Tooling & Editors",
+        html: `
+          <h1>8. Editor Support &amp; CLI Reference</h1>
+          <h2>Zed &amp; VS Code</h2>
+          <ul>
+            <li><strong>Zed</strong> (<code>editors/zed</code>): Bundled Tree-sitter grammar (<code>grammars/swan.wasm</code>), highlight/bracket queries, and automatic <code>swan lsp</code> integration.</li>
+            <li><strong>VS Code</strong> (<code>editors/vscode</code>): TextMate grammar, <code>swan lsp</code> client, and one-key <code>F5</code> execution.</li>
+          </ul>
+
+          <h2><code>swan</code> &amp; <code>swanc</code> Flags</h2>
+          <ul>
+            <li><code>--color &lt;auto|always|never&gt;</code> &mdash; ANSI terminal colors for diagnostics and build output.</li>
+            <li><code>--release</code> / <code>-O</code> &mdash; Enable <code>-O2</code> native optimization (debug builds include <code>-g</code>).</li>
+            <li><code>--emit &lt;bin|llvm-ir|check|ast|mir|run&gt;</code> &mdash; Select <code>swanc</code> compiler output.</li>
+            <li><code>--error-format &lt;human|json&gt;</code> &mdash; Machine-readable JSON diagnostics in <code>swanc</code>.</li>
+          </ul>
+        `
+      }
+    ];
+
+    const navList = document.getElementById("nav-list");
+    const contentEl = document.getElementById("chapter-content");
+    const searchEl = document.getElementById("nav-search");
+    const sidebarEl = document.getElementById("sidebar");
+
+    let currentIdx = 0;
+
+    function highlightSwan(code) {
+      const esc = code
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+      const tokens = [];
+      const placeholder = (cls, txt) => {
+        const idx = tokens.length;
+        tokens.push(`<span class="${cls}">${txt}</span>`);
+        return `\u0000T${idx}\u0000`;
+      };
+
+      let s = esc.replace(/(\/\/[^\n]*)/g, m => placeholder("tok-cmt", m));
+      s = s.replace(/("(?:\\.|[^"\\])*")/g, m => placeholder("tok-str", m));
+      s = s.replace(/\b(mut|own|if|else|match|while|for|in|loop|return|break|continue|struct|enum|trait|impl|pub|import|as|true|false|self)\b/g, m => placeholder("tok-kw", m));
+      s = s.replace(/\b([A-Z][A-Za-z0-9_]*)\b/g, m => placeholder("tok-ty", m));
+      s = s.replace(/\b([0-9][0-9_]*(?:\.[0-9_]+)?)\b/g, m => placeholder("tok-num", m));
+      s = s.replace(/\b([a-z_][a-zA-Z0-9_]*)(?=\s*\()/g, m => placeholder("tok-fn", m));
+      return s.replace(/\u0000T(\d+)\u0000/g, (_, i) => tokens[Number(i)]);
+    }
+
+    function renderNav(filter = "") {
+      const q = filter.trim().toLowerCase();
+      navList.innerHTML = "";
+      CHAPTERS.forEach((ch, idx) => {
+        if (q && !ch.title.toLowerCase().includes(q) && !ch.html.toLowerCase().includes(q)) return;
+        const li = document.createElement("li");
+        li.className = "nav-item";
+        const a = document.createElement("a");
+        a.className = "nav-link" + (idx === currentIdx ? " active" : "");
+        a.textContent = ch.title;
+        a.href = `#${ch.id}`;
+        a.onclick = (e) => {
+          e.preventDefault();
+          selectChapter(idx);
+          sidebarEl.classList.remove("open");
+        };
+        li.appendChild(a);
+        navList.appendChild(li);
+      });
+    }
+
+    function selectChapter(idx) {
+      currentIdx = Math.max(0, Math.min(CHAPTERS.length - 1, idx));
+      const ch = CHAPTERS[currentIdx];
+      history.replaceState(null, "", `#${ch.id}`);
+
+      const prevBtn = currentIdx > 0
+        ? `<button class="pager-btn" id="prev-btn">&larr; ${CHAPTERS[currentIdx - 1].title}</button>`
+        : `<button class="pager-btn" disabled>&larr; Previous</button>`;
+      const nextBtn = currentIdx < CHAPTERS.length - 1
+        ? `<button class="pager-btn" id="next-btn">${CHAPTERS[currentIdx + 1].title} &rarr;</button>`
+        : `<button class="pager-btn" disabled>Next &rarr;</button>`;
+
+      contentEl.innerHTML = `${ch.html}<div class="pager">${prevBtn}${nextBtn}</div>`;
+
+      contentEl.querySelectorAll("pre code.language-swan").forEach(el => {
+        el.innerHTML = highlightSwan(el.textContent);
+      });
+
+      contentEl.querySelectorAll("pre").forEach(pre => {
+        const btn = document.createElement("button");
+        btn.className = "copy-btn";
+        btn.textContent = "Copy";
+        btn.onclick = () => {
+          const codeText = pre.querySelector("code")?.textContent || "";
+          navigator.clipboard?.writeText(codeText);
+          btn.textContent = "Copied!";
+          setTimeout(() => (btn.textContent = "Copy"), 1200);
+        };
+        pre.appendChild(btn);
+      });
+
+      const prevEl = document.getElementById("prev-btn");
+      const nextEl = document.getElementById("next-btn");
+      if (prevEl) prevEl.onclick = () => selectChapter(currentIdx - 1);
+      if (nextEl) nextEl.onclick = () => selectChapter(currentIdx + 1);
+
+      renderNav(searchEl.value);
+      window.scrollTo(0, 0);
+    }
+
+    function applyTheme(theme) {
+      document.documentElement.setAttribute("data-theme", theme);
+      localStorage.setItem("swan_book_theme", theme);
+      document.querySelectorAll(".theme-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.theme === theme);
+      });
+    }
+
+    document.querySelectorAll(".theme-btn").forEach(btn => {
+      btn.onclick = () => applyTheme(btn.dataset.theme);
+    });
+    document.getElementById("menu-btn").onclick = () => sidebarEl.classList.toggle("open");
+    searchEl.oninput = () => renderNav(searchEl.value);
+
+    document.addEventListener("keydown", (e) => {
+      if (document.activeElement === searchEl) return;
+      if (e.key === "ArrowLeft" && currentIdx > 0) selectChapter(currentIdx - 1);
+      if (e.key === "ArrowRight" && currentIdx < CHAPTERS.length - 1) selectChapter(currentIdx + 1);
+    });
+
+    const savedTheme = localStorage.getItem("swan_book_theme") || "light";
+    applyTheme(savedTheme);
+
+    const hashId = location.hash.replace("#", "");
+    const startIdx = CHAPTERS.findIndex(c => c.id === hashId);
+    selectChapter(startIdx >= 0 ? startIdx : 0);
+  </script>
+</body>
+</html>

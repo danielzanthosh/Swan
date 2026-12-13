@@ -1,0 +1,151 @@
+import std.env
+import std.fs
+import std.net
+import std.process
+import std.strings
+import markdown
+
+resolve_book_dir() -> String {
+    if fs.exists("docs/book/template.html") {
+        return "docs/book"
+    }
+    if fs.exists("../../docs/book/template.html") {
+        return "../../docs/book"
+    }
+    "docs/book"
+}
+
+build_book(book_dir: String) -> Result<String, String> {
+    manifest_path := "\(book_dir)/chapters/manifest.txt"
+    tpl_path := "\(book_dir)/template.html"
+    out_path := "\(book_dir)/index.html"
+
+    manifest := fs.read_file(manifest_path)?
+    template := fs.read_file(tpl_path)?
+
+    lines := strings.split(manifest, "\n")
+    mut items := [""]
+    _unused_pop := items.pop()
+    for raw in lines {
+        line := strings.trim(strings.replace(raw, "\r", ""))
+        if line == "" {
+            continue
+        }
+        parts := strings.split(line, "|")
+        if parts.len() < 3 {
+            continue
+        }
+        cid := parts[0]
+        title := parts[1]
+        fname := parts[2]
+        md := fs.read_file("\(book_dir)/chapters/\(fname)")?
+        html := markdown.render_markdown(md)
+        eid := markdown.escape_js_string(cid)
+        etitle := markdown.escape_js_string(title)
+        ehtml := markdown.escape_js_string(html)
+        entry := "{\"id\":\"\(eid)\",\"title\":\"\(etitle)\",\"html\":\"\(ehtml)\"}"
+        items.push(entry)
+    }
+
+    joined := strings.join(items, ",\n")
+    chapters_json := "[\n\(joined)\n]"
+    full_html := strings.replace(template, "{{CHAPTERS_JSON}}", chapters_json)
+    fs.write_file(out_path, full_html)?
+    print("Generated \(out_path) from \(items.len()) Markdown chapters using Swan.")
+    Ok(full_html)
+}
+
+run_snippet(code: String) -> String {
+    tmp_src := "_swan_book_tmp.swan"
+    tmp_out := "_swan_book_tmp.out"
+    if let Err(e) = fs.write_file(tmp_src, code) {
+        return "Failed to write snippet: \(e)"
+    }
+    is_win := match env.var("OS") {
+        Some(v) => strings.contains(strings.to_lower(v), "windows"),
+        None => false,
+    }
+    cmd := if is_win {
+        "cmd /c swan run \(tmp_src) > \(tmp_out) 2>&1"
+    } else {
+        "sh -c 'swan run \(tmp_src) > \(tmp_out) 2>&1'"
+    }
+    exec_res := process.exec(cmd)
+    output := match fs.read_file(tmp_out) {
+        Ok(text) => text,
+        Err(e) => "Failed to read output: \(e)",
+    }
+    rm1 := fs.remove_file(tmp_src)
+    rm2 := fs.remove_file(tmp_out)
+    if strings.trim(output) == "" {
+        return "(no output)"
+    }
+    output
+}
+
+extract_http_body(req: String) -> String {
+    parts := strings.split(req, "\r\n\r\n")
+    if parts.len() >= 2 {
+        return parts[1]
+    }
+    parts2 := strings.split(req, "\n\n")
+    if parts2.len() >= 2 {
+        return parts2[1]
+    }
+    ""
+}
+
+serve_book(html: String) {
+    port := 7878
+    match net.tcp_listen("127.0.0.1", port) {
+        Ok(srv) => {
+            print("Swan Book server listening on http://127.0.0.1:\(port)")
+            loop {
+                match net.tcp_accept(srv) {
+                    Ok(peer) => {
+                        match net.tcp_read(peer, 16384) {
+                            Ok(req) => {
+                                if strings.starts_with(req, "POST /run") {
+                                    body := extract_http_body(req)
+                                    out := run_snippet(body)
+                                    resp := "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n\(out)"
+                                    w1 := net.tcp_write(peer, resp)
+                                } else {
+                                    resp := "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\(html)"
+                                    w2 := net.tcp_write(peer, resp)
+                                }
+                            }
+                            Err(_) => {}
+                        }
+                        net.tcp_close(peer)
+                    }
+                    Err(e) => {
+                        print("Accept error: \(e)")
+                        break
+                    }
+                }
+            }
+            net.tcp_close(srv)
+        }
+        Err(e) => print("Failed to listen on 127.0.0.1:\(port): \(e)"),
+    }
+}
+
+main() {
+    book_dir := resolve_book_dir()
+    mut do_serve := false
+    for a in env.args() {
+        if a == "serve" {
+            do_serve = true
+        }
+    }
+
+    match build_book(book_dir) {
+        Ok(html) => {
+            if do_serve {
+                serve_book(html)
+            }
+        }
+        Err(e) => print("swan-book error: \(e)"),
+    }
+}

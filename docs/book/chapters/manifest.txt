@@ -1,0 +1,23 @@
+foreword|Foreword & Introduction|00-foreword.md
+getting-started|1. Getting Started|01-getting-started.md
+guessing-game|2. Programming a Guessing Game|02-guessing-game.md
+common-concepts|3. Common Programming Concepts|03-common-concepts.md
+ownership|4. Understanding Ownership|04-ownership.md
+structs|5. Using Structs|05-structs.md
+enums-match|6. Enums and Pattern Matching|06-enums-match.md
+modules|7. Packages & Modules|07-modules.md
+collections|8. Common Collections|08-collections.md
+errors|9. Error Handling|09-errors.md
+generics-traits|10. Generics, Traits & Lifetimes|10-generics-traits.md
+testing|11. Writing Automated Tests|11-testing.md
+io-project|12. An I/O Project (CLI)|12-io-project.md
+functional|13. Iterators & Closures|13-functional.md
+more-cli|14. More About swan & Packages|14-more-cli.md
+smart-pointers|15. Smart Pointers|15-smart-pointers.md
+concurrency|16. Fearless Concurrency|16-concurrency.md
+async-await|17. Async & Await|17-async-await.md
+oop|18. Object-Oriented Features|18-oop.md
+patterns|19. Patterns and Matching|19-patterns.md
+advanced|20. Advanced Features|20-advanced.md
+web-server|21. Final Project: Web Server|21-web-server.md
+appendix|22. Appendix|22-appendix.md

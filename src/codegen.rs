@@ -158,6 +158,7 @@ fn emit_c(
         emitted_mono_fns: HashSet::new(),
         fn_asts: HashMap::new(),
         current_subst: HashMap::new(),
+        current_ret_c: String::new(),
         type_defs: String::new(),
         fn_decls: String::new(),
         fn_defs: String::new(),
@@ -179,6 +180,7 @@ struct CGen<'a> {
     emitted_mono_fns: HashSet<String>,
     fn_asts: HashMap<DefId, &'a FnDecl>,
     current_subst: HashMap<Symbol, TypeId>,
+    current_ret_c: String,
     type_defs: String,
     fn_decls: String,
     fn_defs: String,
@@ -1134,7 +1136,9 @@ impl<'a> CGen<'a> {
 
         let mut body_out = String::new();
         let _ = writeln!(body_out, "{} {{", sig);
+        let prev_ret_c = std::mem::replace(&mut self.current_ret_c, ret_c.clone());
         let tail_expr = self.emit_block(&f.body, &mut body_out, 1)?;
+        self.current_ret_c = prev_ret_c;
         let resolved_ret = self.resolve_ty_id(ret);
         if resolved_ret != self.tc.types.unit && resolved_ret != self.tc.types.never {
             if let Some(val) = tail_expr {
@@ -1653,7 +1657,7 @@ impl<'a> CGen<'a> {
                 let tmp = self.next_tmp();
                 let _ = writeln!(out, "{}{} {} = {};", ind, inner_cty, tmp, iv);
                 // Ok / Some is tag 0 or variant index; check variant index for Err / None
-                let (ok_tag, err_tag) =
+                let (ok_tag, err_tag, is_option) =
                     if let Type::Applied { base, .. } = self.tc.types.get(inner_ty) {
                         let vars = &self.tc.enum_variants[base];
                         let ok = vars
@@ -1664,15 +1668,41 @@ impl<'a> CGen<'a> {
                             .iter()
                             .position(|(n, _, _)| matches!(self.sym(*n), "Err" | "None"))
                             .unwrap_or(1);
-                        (ok, err)
+                        let is_opt = vars.iter().any(|(n, _, _)| self.sym(*n) == "None");
+                        (ok, err, is_opt)
                     } else {
-                        (0, 1)
+                        (0, 1, false)
                     };
-                let _ = writeln!(
-                    out,
-                    "{}if ({}.tag == {}) {{ return {}; }}",
-                    ind, tmp, err_tag, tmp
-                );
+                let ret_cty = if self.current_ret_c.is_empty() {
+                    inner_cty.clone()
+                } else {
+                    self.current_ret_c.clone()
+                };
+                let err_tmp = self.next_tmp();
+                if is_option {
+                    let _ = writeln!(
+                        out,
+                        "{}if ({}.tag == {}) {{ {} {} = {{0}}; {}.tag = {}; return {}; }}",
+                        ind, tmp, err_tag, ret_cty, err_tmp, err_tmp, err_tag, err_tmp
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "{}if ({}.tag == {}) {{ {} {} = {{0}}; {}.tag = {}; {}.data.v{}.f0 = {}.data.v{}.f0; return {}; }}",
+                        ind,
+                        tmp,
+                        err_tag,
+                        ret_cty,
+                        err_tmp,
+                        err_tmp,
+                        err_tag,
+                        err_tmp,
+                        err_tag,
+                        tmp,
+                        err_tag,
+                        err_tmp
+                    );
+                }
                 Ok(format!("{}.data.v{}.f0", tmp, ok_tag))
             }
             ExprKind::IfLet {
@@ -2582,13 +2612,13 @@ impl<'a> CGen<'a> {
                 let septmp = self.next_tmp();
                 let _ = writeln!(
                     out,
-                    "{}{} {} = {{ .len = 0, .cap = 0, .data = NULL }}; const char* {} = {}; const char* {} = {}; size_t _sl = strlen({});",
-                    ind, cty, tmp, stmp, c_args[0], septmp, c_args[1], septmp
+                    "{}{} {} = {{ .len = 0, .cap = 0, .data = NULL }}; const char* {} = {}; const char* {} = {};",
+                    ind, cty, tmp, stmp, c_args[0], septmp, c_args[1]
                 );
                 let _ = writeln!(
                     out,
-                    "{}if (_sl == 0) {{ {}_push(&{}, {}); }} else {{ const char* _c = {}; const char* _h; while ((_h = strstr(_c, {})) != NULL) {{ size_t _n = (size_t)(_h - _c); char* _p = (char*)malloc(_n + 1); memcpy(_p, _c, _n); _p[_n] = '\\0'; {}_push(&{}, _p); _c = _h + _sl; }} {}_push(&{}, _c); }}",
-                    ind, cty, tmp, stmp, stmp, septmp, cty, tmp, cty, tmp
+                    "{}{{ size_t _sl = strlen({}); if (_sl == 0) {{ {}_push(&{}, {}); }} else {{ const char* _c = {}; const char* _h; while ((_h = strstr(_c, {})) != NULL) {{ size_t _n = (size_t)(_h - _c); char* _p = (char*)malloc(_n + 1); memcpy(_p, _c, _n); _p[_n] = '\\0'; {}_push(&{}, _p); _c = _h + _sl; }} {}_push(&{}, _c); }} }}",
+                    ind, septmp, cty, tmp, stmp, stmp, septmp, cty, tmp, cty, tmp
                 );
                 Ok(tmp)
             }

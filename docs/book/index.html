@@ -393,6 +393,29 @@
       .main { margin-left: 0; }
       .menu-btn { display: inline-block; }
     }
+    .run-btn {
+      position: absolute;
+      top: 0.45rem;
+      right: 4.2rem;
+      background: var(--link);
+      border: 1px solid var(--link);
+      color: #ffffff;
+      border-radius: 5px;
+      padding: 0.2rem 0.55rem;
+      font-size: 0.72rem;
+      cursor: pointer;
+    }
+    .run-out {
+      margin: -0.6rem 0 1rem;
+      padding: 0.65rem 0.9rem;
+      background: var(--code-bg);
+      border: 1px solid var(--code-border);
+      border-left: 3px solid var(--link);
+      border-radius: 0 0 8px 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.84rem;
+      white-space: pre-wrap;
+    }
   </style>
 </head>
 <body>
@@ -426,597 +449,30 @@
 
   <script>
     const CHAPTERS = [
-      {
-        id: "foreword",
-        title: "Foreword & Introduction",
-        html: `
-          <h1>The Swan Programming Language</h1>
-          <p><strong>Write at the level you think. Control at the level you need.</strong></p>
-          <p>Welcome to <em>The Swan Programming Language</em>, the comprehensive guide to Swan 0.1.0. Swan is a statically typed, multi-paradigm, ownership-safe programming language designed to combine clean, readable syntax with deterministic memory management and native compilation.</p>
-
-          <h2>Who Swan Is For</h2>
-          <ul>
-            <li><strong>Learners &amp; Application Developers</strong> who want approachable syntax, instant <code>swan run</code> feedback, and progressive complexity.</li>
-            <li><strong>Systems Programmers</strong> who want deterministic ownership, NLL-style borrow checking, <code>Drop</code> destructors, and standalone native executables without a mandatory garbage collector.</li>
-            <li><strong>Tooling &amp; Backend Engineers</strong> who want first-class CLI tooling (<code>swan</code> &amp; <code>swanc</code>), LSP integration, and a cohesive standard library.</li>
-          </ul>
-
-          <h2>Two Execution Backends, One Semantics</h2>
-          <ul>
-            <li><code>swan run</code> &mdash; tree-walking interpreter for rapid iteration.</li>
-            <li><code>swan build</code> / <code>swanc</code> &mdash; native C11 compilation via your system C compiler (<code>-g</code> in debug, <code>-O2</code> in <code>--release</code>).</li>
-            <li><code>swanc --emit llvm-ir</code> &mdash; target-independent textual LLVM IR emission.</li>
-          </ul>
-        `
-      },
-      {
-        id: "getting-started",
-        title: "1. Getting Started",
-        html: `
-          <h1>1. Getting Started</h1>
-          <h2>1.1 Installation</h2>
-          <p>Build and install <code>swan</code> and <code>swanc</code> from source using Cargo, and ensure the install bin directory is on your <code>PATH</code>:</p>
-          <pre><code class="language-bash">cargo install --path .</code></pre>
-          <p>On Windows, you can install directly to <code>%LOCALAPPDATA%\\swan</code>:</p>
-          <pre><code class="language-bash">cargo install --path . --root "$env:LOCALAPPDATA\\swan" --force</code></pre>
-
-          <h2>1.2 Hello, World!</h2>
-          <p>Create <code>hello.swan</code> and run it with either the interpreter or compiler:</p>
-          <pre><code class="language-swan">main() {
-    print("Hello, world!")
-}</code></pre>
-          <pre><code class="language-bash">swan run hello.swan
-swanc hello.swan -o hello
-./hello</code></pre>
-
-          <h2>1.3 Hello, Swan CLI &amp; <code>swan.toml</code></h2>
-          <p>For multi-file projects, use <code>swan new</code> to scaffold a pure-Swan workspace:</p>
-          <pre><code class="language-bash">swan new hello_swan
-cd hello_swan
-swan run
-swan build --release</code></pre>
-          <p><code>swan.toml</code> stores your package metadata, entry point (<code>src/main.swan</code>), and dependencies, while <code>swan.lock</code> records resolved dependency state.</p>
-        `
-      },
-      {
-        id: "guessing-game",
-        title: "2. Programming a Guessing Game",
-        html: `
-          <h1>2. Programming a Guessing Game</h1>
-          <p>Let's build an interactive number-guessing game using <code>std.io</code>, <code>std.math</code>, <code>std.time</code>, loops, and exhaustive <code>match</code>.</p>
-          <pre><code class="language-swan">import std.io
-import std.math
-import std.time
-
-main() {
-    print("Guess the number (1..100)!")
-    secret := math.rand_int(time.now_ms(), 1, 100)
-
-    loop {
-        io.write("Please input your guess: ")
-        match io.read_int() {
-            Some(guess) => {
-                if guess < secret {
-                    print("Too small!")
-                } else if guess > secret {
-                    print("Too big!")
-                } else {
-                    print("You win!")
-                    break
-                }
-            }
-            None => print("Please enter a valid integer."),
-        }
-    }
-}</code></pre>
-          <p>Notice how <code>io.write</code> prints without a trailing newline so your input appears on the same line, and <code>io.read_int()</code> returns <code>Option&lt;Int&gt;</code> so invalid input is handled safely without crashing.</p>
-        `
-      },
-      {
-        id: "common-concepts",
-        title: "3. Common Programming Concepts",
-        html: `
-          <h1>3. Common Programming Concepts</h1>
-          <h2>3.1 Variables &amp; Mutability</h2>
-          <p>Variables are declared with <code>:=</code> and are <strong>immutable by default</strong>. Add <code>mut</code> to allow reassignment or mutation:</p>
-          <pre><code class="language-swan">main() {
-    x := 5
-    mut y := 10
-    y += 2
-    print("x=\\(x), y=\\(y)")
-}</code></pre>
-
-          <h2>3.2 Data Types &amp; Explicit Conversions</h2>
-          <table>
-            <thead><tr><th>Type</th><th>Description</th><th>Examples</th></tr></thead>
-            <tbody>
-              <tr><td><code>Int</code></td><td>64-bit signed integer</td><td><code>42</code>, <code>0xff</code>, <code>1_000</code></td></tr>
-              <tr><td><code>Float</code></td><td>64-bit IEEE 754 float</td><td><code>3.14</code>, <code>1.5e-2</code></td></tr>
-              <tr><td><code>Bool</code></td><td>Boolean</td><td><code>true</code>, <code>false</code></td></tr>
-              <tr><td><code>Char</code></td><td>Unicode scalar value</td><td><code>'A'</code>, <code>'\\n'</code></td></tr>
-              <tr><td><code>String</code></td><td>UTF-8 string with <code>\\(...)</code> interpolation</td><td><code>"Hi \\(name)"</code></td></tr>
-              <tr><td><code>Unit</code></td><td>Empty type <code>()</code></td><td><code>()</code></td></tr>
-            </tbody>
-          </table>
-          <p>Swan avoids silent numeric conversions. Use <code>as</code> or conversion methods:</p>
-          <pre><code class="language-swan">f := 7 as Float
-i := 3.9 as Int
-n := "42".parse_int()    // Option&lt;Int&gt;
-s := 42.to_string()      // "42"</code></pre>
-
-          <h2>3.3 Functions &amp; Implicit Returns</h2>
-          <pre><code class="language-swan">add(a: Int, b: Int) -> Int {
-    a + b
-}</code></pre>
-
-          <h2>3.4 Comments</h2>
-          <p>Swan supports line comments (<code>//</code>) and nestable block comments (<code>/* ... */</code>).</p>
-
-          <h2>3.5 Control Flow</h2>
-          <p><code>if</code> / <code>else</code> is an expression, and Swan provides <code>while</code>, <code>for ... in</code>, and <code>loop</code> with <code>break</code> and <code>continue</code>:</p>
-          <pre><code class="language-swan">main() {
-    status := if true { "ready" } else { "idle" }
-    for i in 1..=5 {
-        if i == 3 { continue }
-        print(i)
-    }
-}</code></pre>
-        `
-      },
-      {
-        id: "ownership",
-        title: "4. Understanding Ownership",
-        html: `
-          <h1>4. Understanding Ownership</h1>
-          <h2>4.1 Adaptive Ownership &amp; Parameter Modes</h2>
-          <p>Swan's governing principle is: <em>handle complexity when the compiler can prove intent, and expose it when you need control.</em></p>
-          <ul>
-            <li><strong>Borrow by default (<code>s: String</code>)</strong>: Read-only borrow. Caller keeps ownership; callee cannot move out of <code>s</code> (<code>E0383</code>).</li>
-            <li><strong>Mutable borrow (<code>mut x: Int</code>)</strong>: Exclusive mutable borrow with copy-back semantics.</li>
-            <li><strong>Ownership transfer (<code>own s: String</code>)</strong>: Moves ownership into the callee. Use-after-move is rejected (<code>E0382</code>).</li>
-          </ul>
-          <pre><code class="language-swan">inspect(s: String) { print(s) }
-take(own s: String) { print(s) }
-
-main() {
-    msg := "Swan"
-    inspect(msg)  // borrowed
-    take(msg)     // moved
-    // print(msg) // ERROR E0382
-}</code></pre>
-
-          <h2>4.2 References &amp; Borrowing (<code>&amp;T</code>, <code>&amp;mut T</code>)</h2>
-          <p>Take explicit shared (<code>&amp;x</code>) or mutable (<code>&amp;mut x</code>) references and dereference with <code>*r</code>. Non-lexical lifetimes (NLL) end borrows at their last use:</p>
-          <pre><code class="language-swan">bump(p: &amp;mut Int) { *p += 5 }
-
-main() {
-    mut x := 10
-    r1 := &amp;x
-    print(*r1)    // last use of r1
-    r2 := &amp;mut x  // OK: r1 is no longer live
-    bump(r2)
-    print(x)      // 15
-}</code></pre>
-
-          <h2>4.3 Arrays, Strings &amp; Slices</h2>
-          <p>Arrays (<code>[T]</code>) and Strings support <code>.len()</code>, <code>.is_empty()</code>, indexing, and iteration without manual pointer arithmetic.</p>
-        `
-      },
-      {
-        id: "structs",
-        title: "5. Using Structs",
-        html: `
-          <h1>5. Using Structs to Structure Related Data</h1>
-          <h2>5.1 Defining &amp; Instantiating Structs</h2>
-          <pre><code class="language-swan">struct Rectangle {
-    width: Int,
-    height: Int,
-}</code></pre>
-
-          <h2>5.2 &amp; 5.3 Methods with <code>impl</code></h2>
-          <p>Define methods taking <code>self</code> (shared borrow) or <code>mut self</code> (mutable borrow):</p>
-          <pre><code class="language-swan">impl Rectangle {
-    area(self) -> Int {
-        self.width * self.height
-    }
-
-    scale(mut self, factor: Int) {
-        self.width *= factor
-        self.height *= factor
-    }
-}
-
-main() {
-    mut r := Rectangle { width: 3, height: 5 }
-    print(r.area())   // 15
-    r.scale(2)
-    print(r.area())   // 60
-}</code></pre>
-        `
-      },
-      {
-        id: "enums-match",
-        title: "6. Enums and Pattern Matching",
-        html: `
-          <h1>6. Enums and Pattern Matching</h1>
-          <h2>6.1 Defining an Enum</h2>
-          <p>Swan enums are algebraic data types capable of carrying typed payloads:</p>
-          <pre><code class="language-swan">enum Message {
-    Quit,
-    Move(x: Int, y: Int),
-    Write(text: String),
-}</code></pre>
-
-          <h2>6.2 Exhaustive <code>match</code></h2>
-          <p>The compiler enforces exhaustiveness on <code>match</code> expressions:</p>
-          <pre><code class="language-swan">describe(m: Message) -> String {
-    match m {
-        Message.Quit => "quit",
-        Message.Move(x, y) => "move(\\(x), \\(y))",
-        Message.Write(t) => t,
-    }
-}</code></pre>
-
-          <h2>6.3 Concise Control Flow with <code>if let</code></h2>
-          <p>When you only care about one pattern, use <code>if let</code> (with an optional <code>else</code>):</p>
-          <pre><code class="language-swan">main() {
-    opt := "42".parse_int()
-    if let Some(n) = opt {
-        print("Parsed: \\(n)")
-    } else {
-        print("Not a number")
-    }
-}</code></pre>
-        `
-      },
-      {
-        id: "modules",
-        title: "7. Packages & Modules",
-        html: `
-          <h1>7. Packages, Modules, and Visibility</h1>
-          <h2>7.1 Packages &amp; <code>swan.toml</code></h2>
-          <p>A Swan package is defined by <code>swan.toml</code> with an entry file (default <code>src/main.swan</code>).</p>
-
-          <h2>7.2 &ndash; 7.5 Visibility (<code>pub</code>) &amp; Multi-File <code>import</code></h2>
-          <p>Declarations are module-private by default. Mark items <code>pub</code> to export them across files:</p>
-          <pre><code class="language-swan">// src/math_utils.swan
-pub square(x: Int) -> Int { x * x }</code></pre>
-          <pre><code class="language-swan">// src/main.swan
-import math_utils
-
-main() {
-    print(math_utils.square(6))
-}</code></pre>
-        `
-      },
-      {
-        id: "collections",
-        title: "8. Common Collections",
-        html: `
-          <h1>8. Common Collections</h1>
-          <h2>8.1 Vectors / Dynamic Arrays (<code>[T]</code>)</h2>
-          <pre><code class="language-swan">main() {
-    mut v := [10, 20, 30]
-    v.push(40)
-    print(v.len())
-    if let Some(last) = v.pop() {
-        print("popped \\(last)")
-    }
-}</code></pre>
-
-          <h2>8.2 UTF-8 Strings</h2>
-          <p>Strings support interpolation (<code>"hi \\(x)"</code>), <code>.chars()</code>, and <code>std.strings</code> helpers (<code>trim</code>, <code>split</code>, <code>join</code>, <code>contains</code>, <code>replace</code>).</p>
-
-          <h2>8.3 Hash Maps (<code>std.collections</code>)</h2>
-          <pre><code class="language-swan">import std.collections
-
-main() {
-    scores := collections.map_new()
-    collections.map_set(scores, "Alice", 100)
-    if let Some(s) = collections.map_get(scores, "Alice") {
-        print(s)
-    }
-}</code></pre>
-        `
-      },
-      {
-        id: "errors",
-        title: "9. Error Handling",
-        html: `
-          <h1>9. Error Handling</h1>
-          <h2>9.1 Unrecoverable Errors with <code>panic</code></h2>
-          <p>Call <code>panic("reason")</code> when a program reaches an unrecoverable state.</p>
-
-          <h2>9.2 &amp; 9.3 Recoverable Errors with <code>Result&lt;T, E&gt;</code> and <code>?</code></h2>
-          <pre><code class="language-swan">safe_div(a: Int, b: Int) -> Result&lt;Int, String&gt; {
-    if b == 0 {
-        return Err("division by zero")
-    }
-    Ok(a / b)
-}
-
-compute(a: Int, b: Int) -> Result&lt;Int, String&gt; {
-    q := safe_div(a, b)?
-    Ok(q + 1)
-}</code></pre>
-        `
-      },
-      {
-        id: "generics-traits",
-        title: "10. Generics, Traits & Lifetimes",
-        html: `
-          <h1>10. Generic Types, Traits, and Lifetimes</h1>
-          <h2>10.1 Generic Data Types</h2>
-          <pre><code class="language-swan">struct Box&lt;T&gt; { val: T }
-impl Box&lt;T&gt; {
-    get(self) -> T { self.val }
-}</code></pre>
-
-          <h2>10.2 Traits &amp; Generic Bounds</h2>
-          <pre><code class="language-swan">trait Show {
-    show(self) -> String
-}
-
-print_shown&lt;T: Show&gt;(x: T) {
-    print(x.show())
-}</code></pre>
-
-          <h2>10.3 Adaptive Lifetimes</h2>
-          <p>Swan infers reference lifetimes within functions and rejects returning references to local variables (<code>E0515</code>) at compile time.</p>
-        `
-      },
-      {
-        id: "testing",
-        title: "11. Writing Automated Tests",
-        html: `
-          <h1>11. Writing Automated Tests</h1>
-          <p>Zero-argument functions whose names start with <code>test_</code> in <code>tests/*.swan</code> or <code>src/*.swan</code> are automatically discovered by <code>swan test</code>:</p>
-          <pre><code class="language-swan">add(a: Int, b: Int) -> Int { a + b }
-
-test_addition() {
-    assert(add(2, 3) == 5, "2 + 3 should be 5")
-}</code></pre>
-          <pre><code class="language-bash">swan test
-swan test addition</code></pre>
-        `
-      },
-      {
-        id: "io-project",
-        title: "12. An I/O Project (CLI)",
-        html: `
-          <h1>12. An I/O Project: Building a Command Line Program</h1>
-          <p>Combine <code>std.env.args()</code>, <code>std.fs.read_file</code>, <code>std.strings.split</code>, and <code>std.io.eprint</code> to build a clean <code>minigrep</code>-style tool:</p>
-          <pre><code class="language-swan">import std.env
-import std.fs
-import std.strings
-import std.io
-
-search_file(query: String, path: String) -> Result&lt;Unit, String&gt; {
-    contents := fs.read_file(path)?
-    lines := strings.split(contents, "\\n")
-    for line in lines {
-        if strings.contains(line, query) {
-            print(line)
-        }
-    }
-    Ok(())
-}
-
-main() {
-    args := env.args()
-    if args.len() < 3 {
-        io.eprint("Usage: minigrep &lt;query&gt; &lt;file&gt;")
-        return
-    }
-    if let Err(e) = search_file(args[1], args[2]) {
-        io.eprint("Application error: \\(e)")
-    }
-}</code></pre>
-        `
-      },
-      {
-        id: "functional",
-        title: "13. Iterators & Closures",
-        html: `
-          <h1>13. Functional Language Features: Iterators and Closures</h1>
-          <h2>13.1 Closures</h2>
-          <p>Closures capture variables from their surrounding scope and can be passed to higher-order functions:</p>
-          <pre><code class="language-swan">factor := 3
-mul := (x: Int) => x * factor</code></pre>
-
-          <h2>13.2 Array Iterator Methods</h2>
-          <p>Arrays support <code>.map(f)</code>, <code>.filter(f)</code>, <code>.reduce(init, f)</code>, <code>.any(f)</code>, and <code>.all(f)</code> with automatic closure parameter type inference:</p>
-          <pre><code class="language-swan">main() {
-    nums := [1, 2, 3, 4, 5]
-    total := nums
-        .filter(x => x % 2 == 0)
-        .map(x => x * 10)
-        .reduce(0, (acc, x) => acc + x)
-    print(total)                 // 60
-    print(nums.any(x => x > 4))  // true
-    print(nums.all(x => x > 0))  // true
-}</code></pre>
-
-          <h2>13.3 Pipelines (<code>|&gt;</code>)</h2>
-          <pre><code class="language-swan">print(5 |&gt; ((n: Int) => n * 2))  // 10</code></pre>
-        `
-      },
-      {
-        id: "more-cli",
-        title: "14. More About swan & Packages",
-        html: `
-          <h1>14. More About <code>swan</code> and Packages</h1>
-          <ul>
-            <li><strong>Profiles</strong>: <code>swan build</code> emits debug binaries with <code>-g</code>; <code>swan build --release</code> enables <code>-O2</code>.</li>
-            <li><strong>Dependencies</strong>: <code>swan add &lt;pkg&gt; --path &lt;dir&gt;</code> and <code>swan remove &lt;pkg&gt;</code> update <code>swan.toml</code> and <code>swan.lock</code>.</li>
-            <li><strong>Direct Compiler (<code>swanc</code>)</strong>: Supports <code>--emit bin|llvm-ir|check|ast|mir|run</code> and <code>--error-format human|json</code>.</li>
-          </ul>
-        `
-      },
-      {
-        id: "smart-pointers",
-        title: "15. Smart Pointers",
-        html: `
-          <h1>15. Smart Pointers</h1>
-          <h2>15.1 Heap Allocation with <code>std.mem.box_*</code></h2>
-          <pre><code class="language-swan">import std.mem
-
-main() {
-    b := mem.box_new(10)
-    mem.box_set(b, mem.box_get(b) + 15)
-    print(mem.box_get(b))  // 25
-    mem.box_free(b)
-}</code></pre>
-
-          <h2>15.2 Deterministic Cleanup with <code>Drop</code></h2>
-          <p>Implement the <code>Drop</code> trait to run cleanup logic automatically in LIFO order when a value leaves scope:</p>
-          <pre><code class="language-swan">struct Guard { label: String }
-impl Drop for Guard {
-    drop(mut self) { print("drop:\\(self.label)") }
-}</code></pre>
-
-          <h2>15.3 Reference Counting with <code>std.mem.rc_*</code></h2>
-          <pre><code class="language-swan">r1 := mem.rc_new(77)
-r2 := mem.rc_clone(r1)
-print(mem.rc_count(r1))  // 2
-mem.rc_drop(r2)
-mem.rc_drop(r1)</code></pre>
-        `
-      },
-      {
-        id: "concurrency",
-        title: "16. Fearless Concurrency",
-        html: `
-          <h1>16. Fearless Concurrency</h1>
-          <h2>16.1 Threads (<code>std.sync.spawn</code> &amp; <code>join</code>)</h2>
-          <pre><code class="language-swan">import std.sync
-
-main() {
-    h := sync.spawn(() => 21 * 2)
-    print(sync.join(h))  // 42
-}</code></pre>
-
-          <h2>16.2 Message Passing with Channels</h2>
-          <pre><code class="language-swan">ch := sync.chan_new()
-sync.chan_send(ch, 55)
-print(sync.chan_recv(ch))  // 55</code></pre>
-
-          <h2>16.3 Shared-State Concurrency with <code>Mutex</code></h2>
-          <pre><code class="language-swan">mu := sync.mutex_new(10)
-cur := sync.mutex_lock_get(mu)
-sync.mutex_set_unlock(mu, cur + 5)</code></pre>
-        `
-      },
-      {
-        id: "async-await",
-        title: "17. Async & Await",
-        html: `
-          <h1>17. Fundamentals of Asynchronous Programming</h1>
-          <p>Create a <code>Future&lt;T&gt;</code> with an <code>async { ... }</code> block and resolve it with <code>await</code>. In native builds, <code>async</code> blocks run on OS threads and <code>await</code> joins the result cleanly:</p>
-          <pre><code class="language-swan">main() {
-    base := 100
-    fut := async { base + 23 }
-    result := await fut
-    print(result)  // 123
-}</code></pre>
-        `
-      },
-      {
-        id: "oop",
-        title: "18. Object-Oriented Features",
-        html: `
-          <h1>18. Object-Oriented &amp; Trait-Driven Design</h1>
-          <p>Swan supports encapsulation via <code>pub</code> fields/methods on <code>struct</code>s and compile-time polymorphism via <code>trait</code>s and monomorphized generic bounds.</p>
-        `
-      },
-      {
-        id: "patterns",
-        title: "19. Patterns and Matching",
-        html: `
-          <h1>19. Patterns and Matching</h1>
-          <p>Patterns work in <code>match</code> arms and <code>if let</code> expressions. Swan supports literal patterns, wildcard <code>_</code>, variable bindings, tuple destructuring <code>(a, b)</code>, struct patterns, and enum variant destructuring <code>Some(x)</code>.</p>
-        `
-      },
-      {
-        id: "advanced",
-        title: "20. Advanced Features",
-        html: `
-          <h1>20. Advanced Features</h1>
-          <h2>20.1 <code>unsafe { ... }</code> Blocks</h2>
-          <p>Use <code>unsafe { ... }</code> to explicitly mark low-level or unchecked operations while keeping the surrounding code clearly audited:</p>
-          <pre><code class="language-swan">main() {
-    val := unsafe { 20 + 22 }
-    print(val)
-}</code></pre>
-          <h2>20.2 &amp; 20.3 Trait Bounds &amp; Higher-Order Functions</h2>
-          <p>Combine generic trait bounds (<code>&lt;T: Show&gt;</code>) with first-class function values <code>(Int) -> Int</code> and closures.</p>
-        `
-      },
-      {
-        id: "web-server",
-        title: "21. Final Project: Web Server",
-        html: `
-          <h1>21. Final Project: Building a TCP / HTTP Web Server</h1>
-          <p>Using <code>std.net.tcp_listen</code>, <code>tcp_accept</code>, <code>tcp_read</code>, and <code>tcp_write</code>, you can build a working HTTP server in pure Swan:</p>
-          <pre><code class="language-swan">import std.net
-
-handle_client(peer: Int) {
-    _ := net.tcp_read(peer, 1024)
-    resp := "HTTP/1.1 200 OK\\r\\nContent-Length: 12\\r\\n\\r\\nHello, Swan!"
-    _ := net.tcp_write(peer, resp)
-    net.tcp_close(peer)
-}
-
-main() {
-    match net.tcp_listen("127.0.0.1", 7878) {
-        Ok(srv) => {
-            print("Listening on http://127.0.0.1:7878")
-            loop {
-                match net.tcp_accept(srv) {
-                    Ok(peer) => {
-                        _ := async { handle_client(peer) }
-                    }
-                    Err(e) => {
-                        print("Accept error: \\(e)")
-                        break
-                    }
-                }
-            }
-            net.tcp_close(srv)
-        }
-        Err(e) => print("Bind error: \\(e)"),
-    }
-}</code></pre>
-        `
-      },
-      {
-        id: "appendix",
-        title: "22. Appendix",
-        html: `
-          <h1>22. Appendix</h1>
-          <h2>A &mdash; Keywords</h2>
-          <p><code>mut</code>, <code>own</code>, <code>if</code>, <code>else</code>, <code>let</code>, <code>match</code>, <code>while</code>, <code>for</code>, <code>in</code>, <code>loop</code>, <code>return</code>, <code>break</code>, <code>continue</code>, <code>struct</code>, <code>enum</code>, <code>trait</code>, <code>impl</code>, <code>pub</code>, <code>import</code>, <code>as</code>, <code>true</code>, <code>false</code>, <code>self</code>, <code>unsafe</code>, <code>async</code>, <code>await</code>, <code>and</code>, <code>or</code>, <code>not</code>.</p>
-
-          <h2>B &mdash; Standard Library Modules</h2>
-          <ul>
-            <li><code>std.io</code>: <code>read_line</code>, <code>read_int</code>, <code>read_float</code>, <code>write</code>, <code>eprint</code></li>
-            <li><code>std.math</code>: <code>abs</code>, <code>abs_f</code>, <code>min</code>, <code>max</code>, <code>clamp</code>, <code>pow</code>, <code>sqrt</code>, <code>floor</code>, <code>ceil</code>, <code>sin</code>, <code>cos</code>, <code>log</code>, <code>pi</code>, <code>e</code>, <code>rand_int</code></li>
-            <li><code>std.strings</code>: <code>trim</code>, <code>to_upper</code>, <code>to_lower</code>, <code>contains</code>, <code>starts_with</code>, <code>ends_with</code>, <code>replace</code>, <code>split</code>, <code>join</code></li>
-            <li><code>std.collections</code>: <code>map_new</code>, <code>map_set</code>, <code>map_get</code>, <code>map_has</code>, <code>map_remove</code>, <code>map_len</code>, <code>map_keys</code></li>
-            <li><code>std.mem</code>: <code>box_new</code>, <code>box_get</code>, <code>box_set</code>, <code>box_free</code>, <code>rc_new</code>, <code>rc_clone</code>, <code>rc_get</code>, <code>rc_count</code>, <code>rc_drop</code></li>
-            <li><code>std.sync</code>: <code>spawn</code>, <code>join</code>, <code>chan_new</code>, <code>chan_send</code>, <code>chan_recv</code>, <code>mutex_new</code>, <code>mutex_lock_get</code>, <code>mutex_set_unlock</code></li>
-            <li><code>std.fs</code>, <code>std.env</code>, <code>std.time</code>, <code>std.process</code>, <code>std.net</code> (<code>tcp_listen</code>, <code>tcp_accept</code>, <code>tcp_connect</code>, <code>tcp_write</code>, <code>tcp_read</code>, <code>tcp_close</code>)</li>
-          </ul>
-
-          <h2>C &mdash; Editors &amp; Tooling</h2>
-          <ul>
-            <li><strong>Zed</strong> (<code>editors/zed</code>): Tree-sitter grammar + <code>swan lsp</code> integration.</li>
-            <li><strong>VS Code</strong> (<code>editors/vscode</code>): TextMate grammar, <code>swan lsp</code> client, <code>F5</code> run task.</li>
-          </ul>
-        `
-      }
-    ];
-
+{"id":"foreword","title":"Foreword & Introduction","html":"<h1>The Swan Programming Language</h1>\n<p><strong>Write at the level you think. Control at the level you need.</strong></p>\n<p>Welcome to <em>The Swan Programming Language</em>, the comprehensive guide to Swan 0.1.0. Swan is a statically typed, multi-paradigm, ownership-safe programming language designed to combine clean, readable syntax with deterministic memory management and native compilation.</p>\n<h2>Who Swan Is For</h2>\n<ul>\n<li><strong>Learners & Application Developers</strong> who want approachable syntax, instant <code>swan run</code> feedback, and progressive complexity.</li>\n<li><strong>Systems Programmers</strong> who want deterministic ownership, NLL-style borrow checking, <code>Drop</code> destructors, and standalone native executables without a mandatory garbage collector.</li>\n<li><strong>Tooling & Backend Engineers</strong> who want first-class CLI tooling (<code>swan</code> & <code>swanc</code>), LSP integration, and a cohesive standard library.</li>\n</ul>\n<h2>Two Execution Backends, One Semantics</h2>\n<ul>\n<li><code>swan run</code> — tree-walking interpreter for rapid iteration.</li>\n<li><code>swan build</code> / <code>swanc</code> — native C11 compilation via your system C compiler (<code>-g</code> in debug, <code>-O2</code> in <code>--release</code>).</li>\n<li><code>swanc --emit llvm-ir</code> — target-independent textual LLVM IR emission.</li>\n</ul>\n"},
+{"id":"getting-started","title":"1. Getting Started","html":"<h1>1. Getting Started</h1>\n<h2>1.1 Installation</h2>\n<p>Build and install <code>swan</code> and <code>swanc</code> from source using Cargo, and ensure the install bin directory is on your <code>PATH</code>:</p>\n<pre><code class=\"language-bash\">cargo install --path .\n</code></pre>\n<p>On Windows, you can install directly to <code>%LOCALAPPDATA%\\\\swan</code>:</p>\n<pre><code class=\"language-bash\">cargo install --path . --root \"$env:LOCALAPPDATA\\swan\" --force\n</code></pre>\n<h2>1.2 Hello, World!</h2>\n<p>Create <code>hello.swan</code> and run it with either the interpreter or compiler:</p>\n<pre><code class=\"language-swan\">main() {\nprint(\"Hello, world!\")\n}\n</code></pre>\n<pre><code class=\"language-bash\">swan run hello.swan\nswanc hello.swan -o hello\n./hello\n</code></pre>\n<h2>1.3 Hello, Swan CLI & swan.toml</h2>\n<p>For multi-file projects, use <code>swan new</code> to scaffold a pure-Swan workspace:</p>\n<pre><code class=\"language-bash\">swan new hello_swan\ncd hello_swan\nswan run\nswan build --release\n</code></pre>\n<p><code>swan.toml</code> stores your package metadata, entry point (<code>src/main.swan</code>), and dependencies, while <code>swan.lock</code> records resolved dependency state.</p>\n"},
+{"id":"guessing-game","title":"2. Programming a Guessing Game","html":"<h1>2. Programming a Guessing Game</h1>\n<p>Let's build an interactive number-guessing game using <code>std.io</code>, <code>std.math</code>, <code>std.time</code>, loops, and exhaustive <code>match</code>.</p>\n<pre><code class=\"language-swan\">import std.io\nimport std.math\nimport std.time\n\nmain() {\nprint(\"Guess the number (1..100)!\")\nsecret := math.rand_int(time.now_ms(), 1, 100)\n\nloop {\nio.write(\"Please input your guess: \")\nmatch io.read_int() {\nSome(guess) =&gt; {\nif guess &lt; secret {\nprint(\"Too small!\")\n} else if guess &gt; secret {\nprint(\"Too big!\")\n} else {\nprint(\"You win!\")\nbreak\n}\n}\nNone =&gt; print(\"Please enter a valid integer.\"),\n}\n}\n}\n</code></pre>\n<p>Notice how <code>io.write</code> prints without a trailing newline so your input appears on the same line, and <code>io.read_int()</code> returns <code>Option&lt;Int&gt;</code> so invalid input is handled safely without crashing.</p>\n"},
+{"id":"common-concepts","title":"3. Common Programming Concepts","html":"<h1>3. Common Programming Concepts</h1>\n<h2>3.1 Variables & Mutability</h2>\n<p>Variables are declared with <code>:=</code> and are <strong>immutable by default</strong>. Add <code>mut</code> to allow reassignment or mutation:</p>\n<pre><code class=\"language-swan\">main() {\nx := 5\nmut y := 10\ny += 2\nprint(\"x=\\(x), y=\\(y)\")\n}\n</code></pre>\n<h2>3.2 Data Types & Explicit Conversions</h2>\n<table><thead><tr><th>Type</th><th>Description</th><th>Examples</th></tr></thead><tbody>\n<tr><td><code>Int</code></td><td>64-bit signed integer</td><td><code>42</code>, <code>0xff</code>, <code>1_000</code></td></tr>\n<tr><td><code>Float</code></td><td>64-bit IEEE 754 float</td><td><code>3.14</code>, <code>1.5e-2</code></td></tr>\n<tr><td><code>Bool</code></td><td>Boolean</td><td><code>true</code>, <code>false</code></td></tr>\n<tr><td><code>Char</code></td><td>Unicode scalar value</td><td><code>'A'</code>, <code>'\\\\n'</code></td></tr>\n<tr><td><code>String</code></td><td>UTF-8 string with <code>\\\\(...)</code> interpolation</td><td><code>\"Hi \\\\(name)\"</code></td></tr>\n<tr><td><code>Unit</code></td><td>Empty type <code>()</code></td><td><code>()</code></td></tr>\n</tbody></table>\n<p>Swan avoids silent numeric conversions. Use <code>as</code> or conversion methods:</p>\n<pre><code class=\"language-swan\">f := 7 as Float\ni := 3.9 as Int\nn := \"42\".parse_int()    // Option&lt;Int&gt;\ns := 42.to_string()      // \"42\"\n</code></pre>\n<h2>3.3 Functions & Implicit Returns</h2>\n<pre><code class=\"language-swan\">add(a: Int, b: Int) -&gt; Int {\na + b\n}\n</code></pre>\n<h2>3.4 Comments</h2>\n<p>Swan supports line comments (<code>//</code>) and nestable block comments (<code>/<em> ... </em>/</code>).</p>\n<h2>3.5 Control Flow</h2>\n<p><code>if</code> / <code>else</code> is an expression, and Swan provides <code>while</code>, <code>for ... in</code>, and <code>loop</code> with <code>break</code> and <code>continue</code>:</p>\n<pre><code class=\"language-swan\">main() {\nstatus := if true { \"ready\" } else { \"idle\" }\nfor i in 1..=5 {\nif i == 3 { continue }\nprint(i)\n}\n}\n</code></pre>\n"},
+{"id":"ownership","title":"4. Understanding Ownership","html":"<h1>4. Understanding Ownership</h1>\n<h2>4.1 Adaptive Ownership & Parameter Modes</h2>\n<p>Swan's governing principle is: <em>handle complexity when the compiler can prove intent, and expose it when you need control.</em></p>\n<ul>\n<li><strong>Borrow by default (<code>s: String</code>)</strong>: Read-only borrow. Caller keeps ownership; callee cannot move out of <code>s</code> (<code>E0383</code>).</li>\n<li><strong>Mutable borrow (<code>mut x: Int</code>)</strong>: Exclusive mutable borrow with copy-back semantics.</li>\n<li><strong>Ownership transfer (<code>own s: String</code>)</strong>: Moves ownership into the callee. Use-after-move is rejected (<code>E0382</code>).</li>\n</ul>\n<pre><code class=\"language-swan\">inspect(s: String) { print(s) }\ntake(own s: String) { print(s) }\n\nmain() {\nmsg := \"Swan\"\ninspect(msg)  // borrowed\ntake(msg)     // moved\n// print(msg) // ERROR E0382\n}\n</code></pre>\n<h2>4.2 References & Borrowing (&T, &mut T)</h2>\n<p>Take explicit shared (<code>&amp;x</code>) or mutable (<code>&amp;mut x</code>) references and dereference with <code>*r</code>. Non-lexical lifetimes (NLL) end borrows at their last use:</p>\n<pre><code class=\"language-swan\">bump(p: &amp;mut Int) { *p += 5 }\n\nmain() {\nmut x := 10\nr1 := &amp;x\nprint(*r1)    // last use of r1\nr2 := &amp;mut x  // OK: r1 is no longer live\nbump(r2)\nprint(x)      // 15\n}\n</code></pre>\n<h2>4.3 Arrays, Strings & Slices</h2>\n<p>Arrays (<code>[T]</code>) and Strings support <code>.len()</code>, <code>.is_empty()</code>, indexing, and iteration without manual pointer arithmetic.</p>\n"},
+{"id":"structs","title":"5. Using Structs","html":"<h1>5. Using Structs to Structure Related Data</h1>\n<h2>5.1 Defining & Instantiating Structs</h2>\n<pre><code class=\"language-swan\">struct Rectangle {\nwidth: Int,\nheight: Int,\n}\n</code></pre>\n<h2>5.2 & 5.3 Methods with impl</h2>\n<p>Define methods taking <code>self</code> (shared borrow) or <code>mut self</code> (mutable borrow):</p>\n<pre><code class=\"language-swan\">impl Rectangle {\narea(self) -&gt; Int {\nself.width * self.height\n}\n\nscale(mut self, factor: Int) {\nself.width *= factor\nself.height *= factor\n}\n}\n\nmain() {\nmut r := Rectangle { width: 3, height: 5 }\nprint(r.area())   // 15\nr.scale(2)\nprint(r.area())   // 60\n}\n</code></pre>\n"},
+{"id":"enums-match","title":"6. Enums and Pattern Matching","html":"<h1>6. Enums and Pattern Matching</h1>\n<h2>6.1 Defining an Enum</h2>\n<p>Swan enums are algebraic data types capable of carrying typed payloads:</p>\n<pre><code class=\"language-swan\">enum Message {\nQuit,\nMove(x: Int, y: Int),\nWrite(text: String),\n}\n</code></pre>\n<h2>6.2 Exhaustive match</h2>\n<p>The compiler enforces exhaustiveness on <code>match</code> expressions:</p>\n<pre><code class=\"language-swan\">describe(m: Message) -&gt; String {\nmatch m {\nMessage.Quit =&gt; \"quit\",\nMessage.Move(x, y) =&gt; \"move(\\(x), \\(y))\",\nMessage.Write(t) =&gt; t,\n}\n}\n</code></pre>\n<h2>6.3 Concise Control Flow with if let</h2>\n<p>When you only care about one pattern, use <code>if let</code> (with an optional <code>else</code>):</p>\n<pre><code class=\"language-swan\">main() {\nopt := \"42\".parse_int()\nif let Some(n) = opt {\nprint(\"Parsed: \\(n)\")\n} else {\nprint(\"Not a number\")\n}\n}\n</code></pre>\n"},
+{"id":"modules","title":"7. Packages & Modules","html":"<h1>7. Packages, Modules, and Visibility</h1>\n<h2>7.1 Packages & swan.toml</h2>\n<p>A Swan package is defined by <code>swan.toml</code> with an entry file (default <code>src/main.swan</code>).</p>\n<h2>7.2 – 7.5 Visibility (pub) & Multi-File import</h2>\n<p>Declarations are module-private by default. Mark items <code>pub</code> to export them across files:</p>\n<pre><code class=\"language-swan\">// src/math_utils.swan\npub square(x: Int) -&gt; Int { x * x }\n</code></pre>\n<pre><code class=\"language-swan\">// src/main.swan\nimport math_utils\n\nmain() {\nprint(math_utils.square(6))\n}\n</code></pre>\n"},
+{"id":"collections","title":"8. Common Collections","html":"<h1>8. Common Collections</h1>\n<h2>8.1 Vectors / Dynamic Arrays ([T])</h2>\n<pre><code class=\"language-swan\">main() {\nmut v := [10, 20, 30]\nv.push(40)\nprint(v.len())\nif let Some(last) = v.pop() {\nprint(\"popped \\(last)\")\n}\n}\n</code></pre>\n<h2>8.2 UTF-8 Strings</h2>\n<p>Strings support interpolation (<code>\"hi \\\\(x)\"</code>), <code>.chars()</code>, and <code>std.strings</code> helpers (<code>trim</code>, <code>split</code>, <code>join</code>, <code>contains</code>, <code>replace</code>).</p>\n<h2>8.3 Hash Maps (std.collections)</h2>\n<pre><code class=\"language-swan\">import std.collections\n\nmain() {\nscores := collections.map_new()\ncollections.map_set(scores, \"Alice\", 100)\nif let Some(s) = collections.map_get(scores, \"Alice\") {\nprint(s)\n}\n}\n</code></pre>\n"},
+{"id":"errors","title":"9. Error Handling","html":"<h1>9. Error Handling</h1>\n<h2>9.1 Unrecoverable Errors with panic</h2>\n<p>Call <code>panic(\"reason\")</code> when a program reaches an unrecoverable state.</p>\n<h2>9.2 & 9.3 Recoverable Errors with Result<T, E> and ?</h2>\n<pre><code class=\"language-swan\">safe_div(a: Int, b: Int) -&gt; Result&lt;Int, String&gt; {\nif b == 0 {\nreturn Err(\"division by zero\")\n}\nOk(a / b)\n}\n\ncompute(a: Int, b: Int) -&gt; Result&lt;Int, String&gt; {\nq := safe_div(a, b)?\nOk(q + 1)\n}\n</code></pre>\n"},
+{"id":"generics-traits","title":"10. Generics, Traits & Lifetimes","html":"<h1>10. Generic Types, Traits, and Lifetimes</h1>\n<h2>10.1 Generic Data Types</h2>\n<pre><code class=\"language-swan\">struct Box&lt;T&gt; { val: T }\nimpl Box&lt;T&gt; {\nget(self) -&gt; T { self.val }\n}\n</code></pre>\n<h2>10.2 Traits & Generic Bounds</h2>\n<pre><code class=\"language-swan\">trait Show {\nshow(self) -&gt; String\n}\n\nprint_shown&lt;T: Show&gt;(x: T) {\nprint(x.show())\n}\n</code></pre>\n<h2>10.3 Adaptive Lifetimes</h2>\n<p>Swan infers reference lifetimes within functions and rejects returning references to local variables (<code>E0515</code>) at compile time.</p>\n"},
+{"id":"testing","title":"11. Writing Automated Tests","html":"<h1>11. Writing Automated Tests</h1>\n<p>Zero-argument functions whose names start with <code>test_</code> in <code>tests/<em>.swan</code> or <code>src/</em>.swan</code> are automatically discovered by <code>swan test</code>:</p>\n<pre><code class=\"language-swan\">add(a: Int, b: Int) -&gt; Int { a + b }\n\ntest_addition() {\nassert(add(2, 3) == 5, \"2 + 3 should be 5\")\n}\n</code></pre>\n<pre><code class=\"language-bash\">swan test\nswan test addition\n</code></pre>\n"},
+{"id":"io-project","title":"12. An I/O Project (CLI)","html":"<h1>12. An I/O Project: Building a Command Line Program</h1>\n<p>Combine <code>std.env.args()</code>, <code>std.fs.read_file</code>, <code>std.strings.split</code>, and <code>std.io.eprint</code> to build a clean <code>minigrep</code>-style tool:</p>\n<pre><code class=\"language-swan\">import std.env\nimport std.fs\nimport std.strings\nimport std.io\n\nsearch_file(query: String, path: String) -&gt; Result&lt;Unit, String&gt; {\ncontents := fs.read_file(path)?\nlines := strings.split(contents, \"\\n\")\nfor line in lines {\nif strings.contains(line, query) {\nprint(line)\n}\n}\nOk(())\n}\n\nmain() {\nargs := env.args()\nif args.len() &lt; 3 {\nio.eprint(\"Usage: minigrep &lt;query&gt; &lt;file&gt;\")\nreturn\n}\nif let Err(e) = search_file(args[1], args[2]) {\nio.eprint(\"Application error: \\(e)\")\n}\n}\n</code></pre>\n"},
+{"id":"functional","title":"13. Iterators & Closures","html":"<h1>13. Functional Language Features: Iterators and Closures</h1>\n<h2>13.1 Closures</h2>\n<p>Closures capture variables from their surrounding scope and can be passed to higher-order functions:</p>\n<pre><code class=\"language-swan\">factor := 3\nmul := (x: Int) =&gt; x * factor\n</code></pre>\n<h2>13.2 Array Iterator Methods</h2>\n<p>Arrays support <code>.map(f)</code>, <code>.filter(f)</code>, <code>.reduce(init, f)</code>, <code>.any(f)</code>, and <code>.all(f)</code> with automatic closure parameter type inference:</p>\n<pre><code class=\"language-swan\">main() {\nnums := [1, 2, 3, 4, 5]\ntotal := nums\n.filter(x =&gt; x % 2 == 0)\n.map(x =&gt; x * 10)\n.reduce(0, (acc, x) =&gt; acc + x)\nprint(total)                 // 60\nprint(nums.any(x =&gt; x &gt; 4))  // true\nprint(nums.all(x =&gt; x &gt; 0))  // true\n}\n</code></pre>\n<h2>13.3 Pipelines (|>)</h2>\n<pre><code class=\"language-swan\">print(5 |&gt; ((n: Int) =&gt; n * 2))  // 10\n</code></pre>\n"},
+{"id":"more-cli","title":"14. More About swan & Packages","html":"<h1>14. More About swan and Packages</h1>\n<ul>\n<li><strong>Profiles</strong>: <code>swan build</code> emits debug binaries with <code>-g</code>; <code>swan build --release</code> enables <code>-O2</code>.</li>\n<li><strong>Dependencies</strong>: <code>swan add &lt;pkg&gt; --path &lt;dir&gt;</code> and <code>swan remove &lt;pkg&gt;</code> update <code>swan.toml</code> and <code>swan.lock</code>.</li>\n<li><strong>Direct Compiler (<code>swanc</code>)</strong>: Supports <code>--emit bin|llvm-ir|check|ast|mir|run</code> and <code>--error-format human|json</code>.</li>\n</ul>\n"},
+{"id":"smart-pointers","title":"15. Smart Pointers","html":"<h1>15. Smart Pointers</h1>\n<h2>15.1 Heap Allocation with std.mem.box_*</h2>\n<pre><code class=\"language-swan\">import std.mem\n\nmain() {\nb := mem.box_new(10)\nmem.box_set(b, mem.box_get(b) + 15)\nprint(mem.box_get(b))  // 25\nmem.box_free(b)\n}\n</code></pre>\n<h2>15.2 Deterministic Cleanup with Drop</h2>\n<p>Implement the <code>Drop</code> trait to run cleanup logic automatically in LIFO order when a value leaves scope:</p>\n<pre><code class=\"language-swan\">struct Guard { label: String }\nimpl Drop for Guard {\ndrop(mut self) { print(\"drop:\\(self.label)\") }\n}\n</code></pre>\n<h2>15.3 Reference Counting with std.mem.rc_*</h2>\n<pre><code class=\"language-swan\">r1 := mem.rc_new(77)\nr2 := mem.rc_clone(r1)\nprint(mem.rc_count(r1))  // 2\nmem.rc_drop(r2)\nmem.rc_drop(r1)\n</code></pre>\n"},
+{"id":"concurrency","title":"16. Fearless Concurrency","html":"<h1>16. Fearless Concurrency</h1>\n<h2>16.1 Threads (std.sync.spawn & join)</h2>\n<pre><code class=\"language-swan\">import std.sync\n\nmain() {\nh := sync.spawn(() =&gt; 21 * 2)\nprint(sync.join(h))  // 42\n}\n</code></pre>\n<h2>16.2 Message Passing with Channels</h2>\n<pre><code class=\"language-swan\">ch := sync.chan_new()\nsync.chan_send(ch, 55)\nprint(sync.chan_recv(ch))  // 55\n</code></pre>\n<h2>16.3 Shared-State Concurrency with Mutex</h2>\n<pre><code class=\"language-swan\">mu := sync.mutex_new(10)\ncur := sync.mutex_lock_get(mu)\nsync.mutex_set_unlock(mu, cur + 5)\n</code></pre>\n"},
+{"id":"async-await","title":"17. Async & Await","html":"<h1>17. Fundamentals of Asynchronous Programming</h1>\n<p>Create a <code>Future&lt;T&gt;</code> with an <code>async { ... }</code> block and resolve it with <code>await</code>. In native builds, <code>async</code> blocks run on OS threads and <code>await</code> joins the result cleanly:</p>\n<pre><code class=\"language-swan\">main() {\nbase := 100\nfut := async { base + 23 }\nresult := await fut\nprint(result)  // 123\n}\n</code></pre>\n"},
+{"id":"oop","title":"18. Object-Oriented Features","html":"<h1>18. Object-Oriented & Trait-Driven Design</h1>\n<p>Swan supports encapsulation via <code>pub</code> fields/methods on <code>struct</code>s and compile-time polymorphism via <code>trait</code>s and monomorphized generic bounds.</p>\n"},
+{"id":"patterns","title":"19. Patterns and Matching","html":"<h1>19. Patterns and Matching</h1>\n<p>Patterns work in <code>match</code> arms and <code>if let</code> expressions. Swan supports literal patterns, wildcard <code>_</code>, variable bindings, tuple destructuring <code>(a, b)</code>, struct patterns, and enum variant destructuring <code>Some(x)</code>.</p>\n"},
+{"id":"advanced","title":"20. Advanced Features","html":"<h1>20. Advanced Features</h1>\n<h2>20.1 unsafe { ... } Blocks</h2>\n<p>Use <code>unsafe { ... }</code> to explicitly mark low-level or unchecked operations while keeping the surrounding code clearly audited:</p>\n<pre><code class=\"language-swan\">main() {\nval := unsafe { 20 + 22 }\nprint(val)\n}\n</code></pre>\n<h2>20.2 & 20.3 Trait Bounds & Higher-Order Functions</h2>\n<p>Combine generic trait bounds (<code>&lt;T: Show&gt;</code>) with first-class function values <code>(Int) -&gt; Int</code> and closures.</p>\n"},
+{"id":"web-server","title":"21. Final Project: Web Server","html":"<h1>21. Final Project: Building a TCP / HTTP Web Server</h1>\n<p>Using <code>std.net.tcp_listen</code>, <code>tcp_accept</code>, <code>tcp_read</code>, and <code>tcp_write</code>, you can build a working HTTP server in pure Swan:</p>\n<pre><code class=\"language-swan\">import std.net\n\nhandle_client(peer: Int) {\n_ := net.tcp_read(peer, 1024)\nresp := \"HTTP/1.1 200 OK\\r\\nContent-Length: 12\\r\\n\\r\\nHello, Swan!\"\n_ := net.tcp_write(peer, resp)\nnet.tcp_close(peer)\n}\n\nmain() {\nmatch net.tcp_listen(\"127.0.0.1\", 7878) {\nOk(srv) =&gt; {\nprint(\"Listening on http://127.0.0.1:7878\")\nloop {\nmatch net.tcp_accept(srv) {\nOk(peer) =&gt; {\n_ := async { handle_client(peer) }\n}\nErr(e) =&gt; {\nprint(\"Accept error: \\(e)\")\nbreak\n}\n}\n}\nnet.tcp_close(srv)\n}\nErr(e) =&gt; print(\"Bind error: \\(e)\"),\n}\n}\n</code></pre>\n"},
+{"id":"appendix","title":"22. Appendix","html":"<h1>22. Appendix</h1>\n<h2>A — Keywords</h2>\n<p><code>mut</code>, <code>own</code>, <code>if</code>, <code>else</code>, <code>let</code>, <code>match</code>, <code>while</code>, <code>for</code>, <code>in</code>, <code>loop</code>, <code>return</code>, <code>break</code>, <code>continue</code>, <code>struct</code>, <code>enum</code>, <code>trait</code>, <code>impl</code>, <code>pub</code>, <code>import</code>, <code>as</code>, <code>true</code>, <code>false</code>, <code>self</code>, <code>unsafe</code>, <code>async</code>, <code>await</code>, <code>and</code>, <code>or</code>, <code>not</code>.</p>\n<h2>B — Standard Library Modules</h2>\n<ul>\n<li><code>std.io</code>: <code>read_line</code>, <code>read_int</code>, <code>read_float</code>, <code>write</code>, <code>eprint</code></li>\n<li><code>std.math</code>: <code>abs</code>, <code>abs_f</code>, <code>min</code>, <code>max</code>, <code>clamp</code>, <code>pow</code>, <code>sqrt</code>, <code>floor</code>, <code>ceil</code>, <code>sin</code>, <code>cos</code>, <code>log</code>, <code>pi</code>, <code>e</code>, <code>rand_int</code></li>\n<li><code>std.strings</code>: <code>trim</code>, <code>to_upper</code>, <code>to_lower</code>, <code>contains</code>, <code>starts_with</code>, <code>ends_with</code>, <code>replace</code>, <code>split</code>, <code>join</code></li>\n<li><code>std.collections</code>: <code>map_new</code>, <code>map_set</code>, <code>map_get</code>, <code>map_has</code>, <code>map_remove</code>, <code>map_len</code>, <code>map_keys</code></li>\n<li><code>std.mem</code>: <code>box_new</code>, <code>box_get</code>, <code>box_set</code>, <code>box_free</code>, <code>rc_new</code>, <code>rc_clone</code>, <code>rc_get</code>, <code>rc_count</code>, <code>rc_drop</code></li>\n<li><code>std.sync</code>: <code>spawn</code>, <code>join</code>, <code>chan_new</code>, <code>chan_send</code>, <code>chan_recv</code>, <code>mutex_new</code>, <code>mutex_lock_get</code>, <code>mutex_set_unlock</code></li>\n<li><code>std.fs</code>, <code>std.env</code>, <code>std.time</code>, <code>std.process</code>, <code>std.net</code> (<code>tcp_listen</code>, <code>tcp_accept</code>, <code>tcp_connect</code>, <code>tcp_write</code>, <code>tcp_read</code>, <code>tcp_close</code>)</li>\n</ul>\n<h2>C — Editors & Tooling</h2>\n<ul>\n<li><strong>Zed</strong> (<code>editors/zed</code>): Tree-sitter grammar + <code>swan lsp</code> integration.</li>\n<li><strong>VS Code</strong> (<code>editors/vscode</code>): TextMate grammar, <code>swan lsp</code> client, <code>F5</code> run task.</li>\n</ul>\n"}
+];
     const navList = document.getElementById("nav-list");
     const contentEl = document.getElementById("chapter-content");
     const searchEl = document.getElementById("nav-search");
@@ -1095,6 +551,29 @@ main() {
           setTimeout(() => (btn.textContent = "Copy"), 1200);
         };
         pre.appendChild(btn);
+        if (location.protocol.startsWith("http") && pre.querySelector("code.language-swan")) {
+          const rbtn = document.createElement("button");
+          rbtn.className = "run-btn";
+          rbtn.textContent = "Run";
+          rbtn.onclick = async () => {
+            const codeText = pre.querySelector("code")?.textContent || "";
+            rbtn.textContent = "Running...";
+            let outEl = pre.nextElementSibling;
+            if (!outEl || !outEl.classList.contains("run-out")) {
+              outEl = document.createElement("pre");
+              outEl.className = "run-out";
+              pre.after(outEl);
+            }
+            try {
+              const resp = await fetch("/run", { method: "POST", body: codeText });
+              outEl.textContent = await resp.text();
+            } catch (err) {
+              outEl.textContent = "Error: " + err;
+            }
+            rbtn.textContent = "Run";
+          };
+          pre.appendChild(rbtn);
+        }
       });
 
       const prevEl = document.getElementById("prev-btn");

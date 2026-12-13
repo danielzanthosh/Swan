@@ -486,3 +486,35 @@ fn tests_swanc_and_swan_cargo_like_commands() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn runs_mut_parameter_copy_back_and_rejects_immutable_arg() {
+    let ok_src = r#"
+increment(mut n: Int) {
+    n += 1
+}
+
+main() {
+    mut count := 10
+    increment(count)
+    increment(count)
+    print(count)
+}
+"#;
+    let out = run_to_string(ok_src).expect("mut param should succeed");
+    assert_eq!(out, "12\n");
+
+    let bad_src = r#"
+increment(mut n: Int) {
+    n += 1
+}
+
+main() {
+    count := 10
+    increment(count)
+}
+"#;
+    let err =
+        check_source("mut_err.swan", bad_src).expect_err("immutable arg to mut param must fail");
+    assert!(err.contains("E0384"));
+}

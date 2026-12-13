@@ -234,6 +234,16 @@ impl<'a, 'w> Interpreter<'a, 'w> {
         args: Vec<Value>,
         call_span: Span,
     ) -> Result<Value, RuntimeError> {
+        let (ret, _) = self.call_function_with_frame(func, args, call_span)?;
+        Ok(ret)
+    }
+
+    fn call_function_with_frame(
+        &mut self,
+        func: &'a FnDecl,
+        args: Vec<Value>,
+        call_span: Span,
+    ) -> Result<(Value, HashMap<DefId, Value>), RuntimeError> {
         if self.frames.len() >= MAX_CALL_DEPTH {
             return Err(RuntimeError {
                 message: format!("maximum recursion depth ({}) exceeded", MAX_CALL_DEPTH),
@@ -248,11 +258,12 @@ impl<'a, 'w> Interpreter<'a, 'w> {
         }
         self.frames.push(frame);
         let res = self.eval_block(&func.body);
-        self.frames.pop();
-        match res? {
-            Flow::Value(v) | Flow::Return(v) => Ok(v),
-            Flow::Break | Flow::Continue => Ok(Value::Unit),
-        }
+        let popped = self.frames.pop().expect("active frame");
+        let ret_val = match res? {
+            Flow::Value(v) | Flow::Return(v) => v,
+            Flow::Break | Flow::Continue => Value::Unit,
+        };
+        Ok((ret_val, popped))
     }
 
     fn eval_block(&mut self, block: &Block) -> Result<Flow, RuntimeError> {
@@ -733,6 +744,24 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                     Flow::Value(v) => v,
                     other => return Ok(other),
                 };
+                if let Value::Function(fn_def) = callee_val {
+                    let func = self.functions[&fn_def];
+                    let (ret, popped_frame) =
+                        self.call_function_with_frame(func, eval_args, expr.span)?;
+                    // Copy-back `mut` parameters to caller's variables
+                    for (param, arg_expr) in func.params.iter().zip(args.iter()) {
+                        if param.mode == ParamMode::Mut
+                            && let ExprKind::Var(_) = arg_expr.kind
+                            && let Some(&caller_def) = self.resolution.node_to_def.get(&arg_expr.id)
+                            && let Some(&param_def) = self.resolution.node_to_def.get(&param.id)
+                            && let Some(updated_val) = popped_frame.get(&param_def)
+                        {
+                            self.current_frame_mut()
+                                .insert(caller_def, updated_val.clone());
+                        }
+                    }
+                    return Ok(Flow::Value(ret));
+                }
                 let ret = self.invoke_value(callee_val, eval_args, expr.span)?;
                 Ok(Flow::Value(ret))
             }

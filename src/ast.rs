@@ -107,6 +107,7 @@ pub struct FnDecl {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ParamMode {
     Borrow,
+    Mut,
     Own,
 }
 

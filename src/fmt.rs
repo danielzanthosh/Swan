@@ -293,8 +293,10 @@ impl<'a> Formatter<'a> {
                 }
                 self.out.push_str("self");
             } else {
-                if p.mode == ParamMode::Own {
-                    self.out.push_str("own ");
+                match p.mode {
+                    ParamMode::Own => self.out.push_str("own "),
+                    ParamMode::Mut => self.out.push_str("mut "),
+                    ParamMode::Borrow => {}
                 }
                 self.push_sym(p.name);
                 if let Some(ty) = &p.ty {

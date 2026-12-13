@@ -380,11 +380,14 @@ impl<'a> Parser<'a> {
                     });
                 } else {
                     let mut p_start = self.peek().span;
-                    let mode = if *self.peek_kind() == TokenKind::Own {
+                    let (mode, mutable) = if *self.peek_kind() == TokenKind::Own {
                         p_start = self.bump().span;
-                        ParamMode::Own
+                        (ParamMode::Own, false)
+                    } else if *self.peek_kind() == TokenKind::Mut {
+                        p_start = self.bump().span;
+                        (ParamMode::Mut, true)
                     } else {
-                        ParamMode::Borrow
+                        (ParamMode::Borrow, false)
                     };
                     let (p_name, p_span) = self.expect_ident("expected parameter name")?;
                     self.expect(&TokenKind::Colon, "expected `:` after parameter name")?;
@@ -393,7 +396,7 @@ impl<'a> Parser<'a> {
                     params.push(Param {
                         id: self.alloc_id(),
                         is_self: false,
-                        mutable: false,
+                        mutable,
                         mode,
                         name: p_name,
                         ty: Some(ty),

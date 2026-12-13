@@ -38,7 +38,7 @@ Instead of forcing callers to write `&` at every call site:
 - **Function signatures** have explicit, stable ownership semantics:
   - **Default (`name: String`)**: Read-only **shared borrow**. The caller retains ownership of the argument, and the callee cannot move out of `name` (`E0383`).
   - **Ownership transfer (`own name: String`)**: **Move**. Ownership transfers from the caller to the callee at the call site; the caller cannot use the moved variable afterward (`E0382`) unless re-initialized.
-  - **Mutable borrow (`mut name: String`)** (`[Proposed]` for Phase 5.2): Exclusive mutable borrow.
+  - **Mutable borrow (`mut name: String`)** (`[Committed]` / `[Implemented]`): Exclusive mutable borrow. Arguments passed to `mut` parameters must be mutable bindings (`E0384`), and aliasing a variable mutably with another borrow in the same call is rejected (`E0502`).
 - **Call sites** do NOT require `&` sigils.
 - **Lifetimes** (`[Proposed]` for Phase 5.2) will be inferred via deterministic elision rules, requiring annotations only when multiple input borrows could alias an output borrow ambiguously.
 

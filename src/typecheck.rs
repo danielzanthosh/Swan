@@ -1435,6 +1435,9 @@ impl<'a> TypeChecker<'a> {
                     .with_help(format!("consider declaring it as `mut {}`", name)),
                 );
             }
+            DefKind::Param {
+                mode: ParamMode::Mut,
+            } => {}
             DefKind::Param { .. } => {
                 let name = self.interner.resolve(def_info.name);
                 self.diags.push(Diagnostic::error(
@@ -1734,6 +1737,32 @@ impl<'a> TypeChecker<'a> {
                     ),
                     arg_expr.span,
                 ));
+            }
+        }
+
+        if let ExprKind::Var(_) = callee.kind
+            && let Some(&fn_def) = self.resolution.node_to_def.get(&callee.id)
+            && let Some(modes) = self.resolution.fn_param_modes.get(&fn_def)
+        {
+            for (mode, arg_expr) in modes.iter().zip(args.iter()) {
+                if *mode == ParamMode::Mut {
+                    let is_mut = self.root_var_def(arg_expr).is_some_and(|d| {
+                        matches!(
+                            self.resolution.def(d).kind,
+                            DefKind::Local { mutable: true }
+                                | DefKind::Param {
+                                    mode: ParamMode::Mut
+                                }
+                        )
+                    });
+                    if !is_mut {
+                        self.diags.push(Diagnostic::error(
+                            "E0384",
+                            "argument passed to `mut` parameter must be a mutable variable",
+                            arg_expr.span,
+                        ));
+                    }
+                }
             }
         }
         inst_ret

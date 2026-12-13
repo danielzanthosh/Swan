@@ -17,6 +17,12 @@ pub struct BasicBlock {
     pub terminator: Terminator,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum BorrowKind {
+    Shared,
+    Mut,
+}
+
 #[derive(Debug, Clone)]
 pub enum MirStmt {
     /// Initializes or reassigns `dest` (optionally moving from `source`).
@@ -27,8 +33,18 @@ pub enum MirStmt {
     },
     /// Consumes/moves a local variable or parameter.
     Move { def_id: DefId, span: Span },
-    /// Borrows a local variable read-only.
-    Borrow { def_id: DefId, span: Span },
+    /// Borrows a local variable (shared or exclusive mutable).
+    Borrow {
+        def_id: DefId,
+        kind: BorrowKind,
+        span: Span,
+    },
+    /// Simultaneous borrows active for a single call expression (checked for aliasing-XOR-mutability).
+    CallBorrows {
+        borrows: Vec<(DefId, BorrowKind, Span)>,
+    },
+    /// Deterministic scope-exit drop for a local variable.
+    Drop { def_id: DefId, span: Span },
 }
 
 #[derive(Debug, Clone)]
@@ -129,11 +145,20 @@ impl<'a> MirBuilder<'a> {
         mut bb: BasicBlockId,
         move_tail: bool,
     ) -> BasicBlockId {
+        let mut scope_locals: Vec<(DefId, Span)> = Vec::new();
         for stmt in &block.stmts {
+            if let Stmt::VarDecl { id, span, .. } = stmt
+                && let Some(&dest) = self.resolution.node_to_def.get(id)
+            {
+                scope_locals.push((dest, *span));
+            }
             bb = self.lower_stmt(stmt, bb);
         }
         if let Some(tail) = &block.tail {
             bb = self.lower_expr(tail, bb, move_tail);
+        }
+        for (def_id, span) in scope_locals.into_iter().rev() {
+            self.push_stmt(bb, MirStmt::Drop { def_id, span });
         }
         bb
     }
@@ -312,6 +337,7 @@ impl<'a> MirBuilder<'a> {
                                 bb,
                                 MirStmt::Borrow {
                                     def_id,
+                                    kind: BorrowKind::Shared,
                                     span: expr.span,
                                 },
                             );
@@ -341,12 +367,51 @@ impl<'a> MirBuilder<'a> {
             ExprKind::Call { callee, args } => {
                 let modes = self.callee_param_modes(callee).map(|m| m.to_vec());
                 bb = self.lower_expr(callee, bb, false);
+                let mut call_borrows = Vec::new();
                 for (idx, arg) in args.iter().enumerate() {
-                    let arg_move = modes
+                    let mode = modes
                         .as_ref()
                         .and_then(|m| m.get(idx))
-                        .is_some_and(|mode| *mode == ParamMode::Own);
-                    bb = self.lower_expr(arg, bb, arg_move);
+                        .copied()
+                        .unwrap_or(ParamMode::Borrow);
+                    match mode {
+                        ParamMode::Own => {
+                            bb = self.lower_expr(arg, bb, true);
+                        }
+                        ParamMode::Mut => {
+                            if let ExprKind::Var(_) = arg.kind
+                                && let Some(&def_id) = self.resolution.node_to_def.get(&arg.id)
+                            {
+                                self.push_stmt(
+                                    bb,
+                                    MirStmt::Borrow {
+                                        def_id,
+                                        kind: BorrowKind::Mut,
+                                        span: arg.span,
+                                    },
+                                );
+                                call_borrows.push((def_id, BorrowKind::Mut, arg.span));
+                            } else {
+                                bb = self.lower_expr(arg, bb, false);
+                            }
+                        }
+                        ParamMode::Borrow => {
+                            if let ExprKind::Var(_) = arg.kind
+                                && let Some(&def_id) = self.resolution.node_to_def.get(&arg.id)
+                            {
+                                call_borrows.push((def_id, BorrowKind::Shared, arg.span));
+                            }
+                            bb = self.lower_expr(arg, bb, false);
+                        }
+                    }
+                }
+                if !call_borrows.is_empty() {
+                    self.push_stmt(
+                        bb,
+                        MirStmt::CallBorrows {
+                            borrows: call_borrows,
+                        },
+                    );
                 }
                 bb
             }
@@ -504,6 +569,12 @@ main() {
             body.blocks
                 .iter()
                 .any(|b| matches!(b.terminator, Terminator::Branch { .. }))
+        );
+        // Must emit deterministic Drop for local `i`
+        assert!(
+            body.blocks
+                .iter()
+                .any(|b| b.stmts.iter().any(|s| matches!(s, MirStmt::Drop { .. })))
         );
     }
 }

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::ast::ParamMode;
 use crate::diagnostics::{Diagnostic, DiagnosticBag};
-use crate::mir::{BasicBlockId, MirBody, MirStmt, Terminator};
+use crate::mir::{BasicBlockId, BorrowKind, MirBody, MirStmt, Terminator};
 use crate::resolve::{DefId, DefKind, ResolutionMap};
 use crate::source::{Span, StringInterner};
 use crate::typecheck::{Type, TypeCheckResult, TypeId};
@@ -89,7 +89,7 @@ fn transfer_block(
                 let copy = is_def_copy(*def_id, tc);
                 if !copy {
                     if let DefKind::Param {
-                        mode: ParamMode::Borrow,
+                        mode: ParamMode::Borrow | ParamMode::Mut,
                     } = resolution.def(*def_id).kind
                     {
                         if let Some(ref mut bag) = diags {
@@ -126,7 +126,7 @@ fn transfer_block(
                     }
                 }
             }
-            MirStmt::Borrow { def_id, span } => {
+            MirStmt::Borrow { def_id, span, .. } => {
                 if let Some(VarState::Moved(prev_span)) = state.get(def_id).copied()
                     && let Some(ref mut bag) = diags
                 {
@@ -142,6 +142,33 @@ fn transfer_block(
                     );
                 }
             }
+            MirStmt::CallBorrows { borrows } => {
+                if let Some(ref mut bag) = diags {
+                    let mut seen: HashMap<DefId, (BorrowKind, Span)> = HashMap::new();
+                    for &(def_id, kind, span) in borrows {
+                        if let Some(&(prev_kind, prev_span)) = seen.get(&def_id) {
+                            if kind == BorrowKind::Mut || prev_kind == BorrowKind::Mut {
+                                let name = interner.resolve(resolution.def(def_id).name);
+                                bag.push(
+                                    Diagnostic::error(
+                                        "E0502",
+                                        format!(
+                                            "cannot borrow `{}` as mutable while also borrowed in the same call",
+                                            name
+                                        ),
+                                        span,
+                                    )
+                                    .with_label("second borrow occurs here")
+                                    .with_note(prev_span, "first borrow occurs here"),
+                                );
+                            }
+                        } else {
+                            seen.insert(def_id, (kind, span));
+                        }
+                    }
+                }
+            }
+            MirStmt::Drop { .. } => {}
         }
     }
     state
@@ -364,5 +391,23 @@ main() {
 "#;
         let diags = check_own(src);
         assert!(!diags.has_errors());
+    }
+
+    #[test]
+    fn rejects_aliased_mut_borrow_in_same_call() {
+        let src = r#"
+swap(mut a: Int, mut b: Int) {
+    tmp := a
+    a = b
+    b = tmp
+}
+main() {
+    mut x := 10
+    swap(x, x)
+}
+"#;
+        let diags = check_own(src);
+        assert!(diags.has_errors());
+        assert_eq!(diags.items()[0].code, "E0502");
     }
 }

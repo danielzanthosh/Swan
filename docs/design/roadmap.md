@@ -39,9 +39,9 @@
 ## 2. Current Development Milestone (`0.1.x` Correctness & Tooling)
 
 - **MIR Lowering (`src/mir.rs`)** (`[Implemented]`): Explicit CFG basic blocks with `Goto` / `Branch` / `Return` terminators for `while`, `loop`, `for`, `if`/`else`, `break`, and `continue`.
-- **Ownership & Move Analysis (`src/ownership.rs`)** (`[Partially Implemented]`):
-  - `[Implemented]`: Worklist-based fixed-point dataflow analysis detecting use-after-move (`E0382`), borrow-by-default vs. `own` parameter ownership transfer, and illegal moves out of borrowed parameters (`E0383`).
-  - `[Not Yet Implemented]`: Aliasing-XOR-mutability borrow checker for active references, lifetime inference across return values, and automatic `Drop` insertion.
+- **Ownership & Borrow Analysis (`src/ownership.rs`)** (`[Partially Implemented]`):
+  - `[Implemented]`: Worklist-based fixed-point dataflow analysis detecting use-after-move (`E0382`), borrow-by-default vs. `mut` (exclusive mutable borrow with `E0502` call-site aliasing checks) vs. `own` parameter ownership transfer, illegal moves out of borrowed parameters (`E0383`), and deterministic MIR `Drop` insertion at scope exits.
+  - `[Not Yet Implemented]`: First-class reference types (`&T` / `&mut T`) with cross-statement lifetime inference across return values.
 - **Developer Tooling** (`[Implemented]`):
   - `swan new`, `swan run`, `swan check`, `swan test`, `swan fmt` (AST-based), `swan lsp` (zero-dependency stdio LSP), plus VS Code and Zed extensions.
 

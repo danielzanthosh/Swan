@@ -81,6 +81,7 @@ pub enum TokenKind {
     Colon,
     Semi,
     Dot,
+    Hash,
 
     // Statement termination & EOF
     Newline,
@@ -353,6 +354,10 @@ impl<'a> Lexer<'a> {
                 b';' => {
                     self.pos += 1;
                     self.push_token(TokenKind::Semi, start, self.pos);
+                }
+                b'#' => {
+                    self.pos += 1;
+                    self.push_token(TokenKind::Hash, start, self.pos);
                 }
                 b'?' => {
                     self.pos += 1;

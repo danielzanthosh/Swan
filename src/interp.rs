@@ -20,6 +20,8 @@ pub enum Value {
     String(String),
     Array(Vec<Value>),
     Tuple(Vec<Value>),
+    Map(Vec<(Value, Value)>),
+    Set(Vec<Value>),
     Range {
         start: i64,
         end: i64,
@@ -58,6 +60,8 @@ impl PartialEq for Value {
             (Value::String(a), Value::String(b)) => a == b,
             (Value::Array(a), Value::Array(b)) => a == b,
             (Value::Tuple(a), Value::Tuple(b)) => a == b,
+            (Value::Map(a), Value::Map(b)) => a == b,
+            (Value::Set(a), Value::Set(b)) => a == b,
             (
                 Value::Range {
                     start: s1,
@@ -150,6 +154,26 @@ impl fmt::Display for Value {
             }
             Value::Struct { .. } => write!(f, "<struct>"),
             Value::Enum { .. } => write!(f, "<enum>"),
+            Value::Map(entries) => {
+                write!(f, "{{")?;
+                for (i, (k, v)) in entries.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}: {}", k, v)?;
+                }
+                write!(f, "}}")
+            }
+            Value::Set(items) => {
+                write!(f, "#{{")?;
+                for (i, it) in items.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", it)?;
+                }
+                write!(f, "}}")
+            }
             Value::Function(_) | Value::Closure { .. } => write!(f, "<function>"),
             Value::Ref { .. } => write!(f, "<ref>"),
             Value::Future { .. } => write!(f, "<future>"),
@@ -416,6 +440,20 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                 }
                 Ok(Flow::Value(Value::Unit))
             }
+            Stmt::TupleDecl { bindings, init, .. } => {
+                let val = match self.eval_expr(init)? {
+                    Flow::Value(v) => v,
+                    other => return Ok(other),
+                };
+                if let Value::Tuple(elems) = val {
+                    for (b, elem) in bindings.iter().zip(elems) {
+                        if let Some(&def_id) = self.resolution.node_to_def.get(&b.id) {
+                            self.current_frame_mut().insert(def_id, elem);
+                        }
+                    }
+                }
+                Ok(Flow::Value(Value::Unit))
+            }
             Stmt::Return { value, .. } => {
                 let val = if let Some(expr) = value {
                     match self.eval_expr(expr)? {
@@ -477,6 +515,7 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                         }
                     }
                     Value::Array(elems) => elems,
+                    Value::Set(elems) => elems,
                     _ => unreachable!("typechecked iterable"),
                 };
                 let def_id = self.resolution.node_to_def[var_id];
@@ -699,6 +738,38 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                 }
                 Ok(Flow::Value(Value::Tuple(vals)))
             }
+            ExprKind::MapLit(pairs) => {
+                let mut entries: Vec<(Value, Value)> = Vec::with_capacity(pairs.len());
+                for (ke, ve) in pairs {
+                    let k = match self.eval_expr(ke)? {
+                        Flow::Value(v) => v,
+                        other => return Ok(other),
+                    };
+                    let v = match self.eval_expr(ve)? {
+                        Flow::Value(v) => v,
+                        other => return Ok(other),
+                    };
+                    if let Some(pos) = entries.iter().position(|(ek, _)| ek == &k) {
+                        entries[pos].1 = v;
+                    } else {
+                        entries.push((k, v));
+                    }
+                }
+                Ok(Flow::Value(Value::Map(entries)))
+            }
+            ExprKind::SetLit(elems) => {
+                let mut items: Vec<Value> = Vec::with_capacity(elems.len());
+                for e in elems {
+                    let v = match self.eval_expr(e)? {
+                        Flow::Value(v) => v,
+                        other => return Ok(other),
+                    };
+                    if !items.contains(&v) {
+                        items.push(v);
+                    }
+                }
+                Ok(Flow::Value(Value::Set(items)))
+            }
             ExprKind::Index { target, index } => {
                 let tval = match self.eval_expr(target)? {
                     Flow::Value(v) => v,
@@ -796,6 +867,32 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                             let ret = self.call_function(func, eval_args, expr.span)?;
                             return Ok(Flow::Value(ret));
                         }
+                        if Some(def_id) == self.resolution.map_def
+                            && self.interner.resolve(*field) == "new"
+                        {
+                            return Ok(Flow::Value(Value::Map(Vec::new())));
+                        }
+                        if Some(def_id) == self.resolution.set_def {
+                            let fname = self.interner.resolve(*field);
+                            if fname == "new" {
+                                return Ok(Flow::Value(Value::Set(Vec::new())));
+                            }
+                            if fname == "from" {
+                                let arr_v = match self.eval_expr(&args[0])? {
+                                    Flow::Value(v) => v,
+                                    other => return Ok(other),
+                                };
+                                let mut items = Vec::new();
+                                if let Value::Array(elems) = arr_v {
+                                    for e in elems {
+                                        if !items.contains(&e) {
+                                            items.push(e);
+                                        }
+                                    }
+                                }
+                                return Ok(Flow::Value(Value::Set(items)));
+                            }
+                        }
                         if self.resolution.def(def_id).kind == DefKind::Enum {
                             let mut eval_args = Vec::with_capacity(args.len());
                             for arg in args {
@@ -812,26 +909,47 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                         }
                     }
 
-                    // Built-in Array / String / Primitive methods
+                    // Built-in Array / String / Map / Set / Primitive methods (skip if receiver is a user Struct/Enum)
+                    let is_user_adt = if let ExprKind::Var(_) = object.kind
+                        && let Some(&def_id) = self.resolution.node_to_def.get(&object.id)
+                    {
+                        matches!(
+                            self.frames.last().and_then(|f| f.get(&def_id)),
+                            Some(Value::Struct { .. } | Value::Enum { .. })
+                        )
+                    } else {
+                        false
+                    };
                     let method_name = self.interner.resolve(*field);
-                    if matches!(
-                        method_name,
-                        "len"
-                            | "is_empty"
-                            | "push"
-                            | "pop"
-                            | "to_float"
-                            | "to_int"
-                            | "to_string"
-                            | "parse_int"
-                            | "parse_float"
-                            | "chars"
-                            | "map"
-                            | "filter"
-                            | "reduce"
-                            | "any"
-                            | "all"
-                    ) {
+                    if !is_user_adt
+                        && matches!(
+                            method_name,
+                            "len"
+                                | "is_empty"
+                                | "push"
+                                | "pop"
+                                | "to_float"
+                                | "to_int"
+                                | "to_string"
+                                | "parse_int"
+                                | "parse_float"
+                                | "chars"
+                                | "map"
+                                | "filter"
+                                | "reduce"
+                                | "any"
+                                | "all"
+                                | "set"
+                                | "insert"
+                                | "add"
+                                | "get"
+                                | "has"
+                                | "contains"
+                                | "remove"
+                                | "keys"
+                                | "values"
+                        )
+                    {
                         let mut eval_args = Vec::with_capacity(args.len());
                         for arg in args {
                             match self.eval_expr(arg)? {
@@ -849,6 +967,64 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                                 }
                             }
                             return Ok(Flow::Value(Value::Unit));
+                        }
+                        if matches!(method_name, "set" | "insert" | "add" | "remove")
+                            && let ExprKind::Var(_) = object.kind
+                        {
+                            let def_id = self.resolution.node_to_def[&object.id];
+                            match self.current_frame_mut().get_mut(&def_id) {
+                                Some(Value::Map(entries)) => {
+                                    if matches!(method_name, "set" | "insert") {
+                                        let mut it = eval_args.into_iter();
+                                        let k = it.next().unwrap();
+                                        let v = it.next().unwrap();
+                                        if let Some(pos) =
+                                            entries.iter().position(|(ek, _)| ek == &k)
+                                        {
+                                            entries[pos].1 = v;
+                                        } else {
+                                            entries.push((k, v));
+                                        }
+                                        return Ok(Flow::Value(Value::Unit));
+                                    }
+                                    if method_name == "remove" {
+                                        let k = eval_args.into_iter().next().unwrap();
+                                        let removed = if let Some(pos) =
+                                            entries.iter().position(|(ek, _)| ek == &k)
+                                        {
+                                            entries.remove(pos);
+                                            true
+                                        } else {
+                                            false
+                                        };
+                                        return Ok(Flow::Value(Value::Bool(removed)));
+                                    }
+                                }
+                                Some(Value::Set(items)) => {
+                                    if matches!(method_name, "insert" | "add") {
+                                        let v = eval_args.into_iter().next().unwrap();
+                                        let inserted = if !items.contains(&v) {
+                                            items.push(v);
+                                            true
+                                        } else {
+                                            false
+                                        };
+                                        return Ok(Flow::Value(Value::Bool(inserted)));
+                                    }
+                                    if method_name == "remove" {
+                                        let v = eval_args.into_iter().next().unwrap();
+                                        let removed =
+                                            if let Some(pos) = items.iter().position(|x| x == &v) {
+                                                items.remove(pos);
+                                                true
+                                            } else {
+                                                false
+                                            };
+                                        return Ok(Flow::Value(Value::Bool(removed)));
+                                    }
+                                }
+                                _ => {}
+                            }
                         }
                         if method_name == "pop" {
                             let opt_def = self.resolution.option_def.expect("Option");
@@ -884,8 +1060,40 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                         let res = match (method_name, obj_val) {
                             ("len", Value::Array(items)) => Value::Int(items.len() as i64),
                             ("len", Value::String(s)) => Value::Int(s.chars().count() as i64),
+                            ("len", Value::Map(entries)) => Value::Int(entries.len() as i64),
+                            ("len", Value::Set(items)) => Value::Int(items.len() as i64),
                             ("is_empty", Value::Array(items)) => Value::Bool(items.is_empty()),
                             ("is_empty", Value::String(s)) => Value::Bool(s.is_empty()),
+                            ("is_empty", Value::Map(entries)) => Value::Bool(entries.is_empty()),
+                            ("is_empty", Value::Set(items)) => Value::Bool(items.is_empty()),
+                            ("get", Value::Map(entries)) => {
+                                let k = eval_args.into_iter().next().unwrap();
+                                let opt_def = self.resolution.option_def.expect("Option");
+                                match entries.iter().find(|(ek, _)| ek == &k) {
+                                    Some((_, v)) => Value::Enum {
+                                        def_id: opt_def,
+                                        variant: self.prelude_variant(opt_def, "Some"),
+                                        fields: vec![v.clone()],
+                                    },
+                                    None => Value::Enum {
+                                        def_id: opt_def,
+                                        variant: self.prelude_variant(opt_def, "None"),
+                                        fields: Vec::new(),
+                                    },
+                                }
+                            }
+                            ("has" | "contains", Value::Map(entries)) => {
+                                let k = eval_args.into_iter().next().unwrap();
+                                Value::Bool(entries.iter().any(|(ek, _)| ek == &k))
+                            }
+                            ("keys", Value::Map(entries)) => {
+                                Value::Array(entries.into_iter().map(|(k, _)| k).collect())
+                            }
+                            ("has" | "contains", Value::Set(items)) => {
+                                let v = eval_args.into_iter().next().unwrap();
+                                Value::Bool(items.contains(&v))
+                            }
+                            ("values", Value::Set(items)) => Value::Array(items),
                             ("to_float", Value::Int(i)) => Value::Float(i as f64),
                             ("to_int", Value::Float(f)) => Value::Int(f as i64),
                             ("to_int", Value::Bool(b)) => Value::Int(if b { 1 } else { 0 }),

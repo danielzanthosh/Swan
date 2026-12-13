@@ -966,6 +966,23 @@ fn find_in_stmt(stmt: &Stmt, offset: u32) -> Option<AstHit<'_>> {
                 None
             }
         }
+        Stmt::TupleDecl {
+            bindings,
+            init,
+            span,
+            ..
+        } if span_contains(*span, offset) => {
+            for b in bindings {
+                if span_contains(b.span, offset) {
+                    return Some(AstHit::Decl(b.id, b.name));
+                }
+            }
+            if span_contains(init.span, offset) {
+                find_in_expr(init, offset)
+            } else {
+                None
+            }
+        }
         Stmt::Return {
             value: Some(e),
             span,
@@ -1513,6 +1530,22 @@ fn collect_block_tokens(
                 }
                 collect_expr_tokens(init, false, doc, file, out);
             }
+            Stmt::TupleDecl { bindings, init, .. } => {
+                for b in bindings {
+                    let mods = if b.mutable {
+                        MOD_DECLARATION
+                    } else {
+                        MOD_DECLARATION | MOD_READONLY
+                    };
+                    out.push(SemToken {
+                        start: b.span.start,
+                        end: b.span.end,
+                        kind: TOK_VARIABLE,
+                        mods,
+                    });
+                }
+                collect_expr_tokens(init, false, doc, file, out);
+            }
             Stmt::Return {
                 value: Some(val), ..
             } => collect_expr_tokens(val, false, doc, file, out),
@@ -1722,9 +1755,15 @@ fn collect_expr_tokens(
         ExprKind::TupleIndex { target, .. } => {
             collect_expr_tokens(target, false, doc, file, out);
         }
-        ExprKind::ArrayLit(items) | ExprKind::TupleLit(items) => {
+        ExprKind::ArrayLit(items) | ExprKind::TupleLit(items) | ExprKind::SetLit(items) => {
             for item in items {
                 collect_expr_tokens(item, false, doc, file, out);
+            }
+        }
+        ExprKind::MapLit(pairs) => {
+            for (k, v) in pairs {
+                collect_expr_tokens(k, false, doc, file, out);
+                collect_expr_tokens(v, false, doc, file, out);
             }
         }
         ExprKind::StructLit {

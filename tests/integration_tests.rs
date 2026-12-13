@@ -1536,3 +1536,83 @@ main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn tuple_destructuring_generic_map_and_set_match_native_and_interp() {
+    let dir = std::env::temp_dir().join("swan_collections_gen_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let swan_src = dir.join("main.swan");
+    let src = r#"
+pair() -> (Int, Int) { (10, 20) }
+
+main() {
+    (a, mut b) := pair()
+    b += 5
+    print("\(a)-\(b)")
+
+    (_, tag) := (999, "ok")
+    print(tag)
+
+    mut scores := { "alice": 100, "bob": 200 }
+    scores.set("alice", 150)
+    print(scores.len())
+    print(scores.has("bob"))
+    if let Some(v) = scores.get("alice") {
+        print(v)
+    }
+    print(scores.remove("bob"))
+    print(scores.len())
+
+    mut m2: Map<Int, String> := Map.new()
+    m2.set(7, "seven")
+    if let Some(w) = m2.get(7) {
+        print(w)
+    }
+
+    mut nums := #{ 1, 2, 2, 3 }
+    print(nums.len())
+    print(nums.insert(4))
+    print(nums.insert(2))
+    print(nums.has(3))
+    print(nums.remove(1))
+    print(nums.len())
+
+    mut s2: Set<String> := Set.new()
+    _ := s2.insert("hi")
+    print(s2.has("hi"))
+
+    s3 := Set.from(["x", "y", "x"])
+    print(s3.len())
+}
+"#;
+    std::fs::write(&swan_src, src).unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interp runs");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("coll_gen.exe")
+    } else {
+        dir.join("coll_gen")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, false)
+        .expect("native compile succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert_eq!(
+        native_out,
+        "10-25\nok\n2\ntrue\n150\ntrue\n1\nseven\n3\ntrue\nfalse\ntrue\ntrue\n3\ntrue\n2\n"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

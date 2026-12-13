@@ -186,6 +186,14 @@ pub struct Block {
 }
 
 #[derive(Debug, Clone)]
+pub struct TupleBinding {
+    pub id: NodeId,
+    pub mutable: bool,
+    pub name: Symbol,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
 pub enum Stmt {
     VarDecl {
         id: NodeId,
@@ -193,6 +201,12 @@ pub enum Stmt {
         name: Symbol,
         name_span: Span,
         ty: Option<TypeExpr>,
+        init: Expr,
+        span: Span,
+    },
+    TupleDecl {
+        id: NodeId,
+        bindings: Vec<TupleBinding>,
         init: Expr,
         span: Span,
     },
@@ -295,6 +309,8 @@ pub enum ExprKind {
     },
     ArrayLit(Vec<Expr>),
     TupleLit(Vec<Expr>),
+    MapLit(Vec<(Expr, Expr)>),
+    SetLit(Vec<Expr>),
     StructLit {
         name: Symbol,
         name_span: Span,

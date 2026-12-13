@@ -37,7 +37,12 @@ fn is_copy_type(ty_id: TypeId, tc: &TypeCheckResult, visiting: &mut HashSet<DefI
         | Type::Function { .. }
         | Type::Error => true,
         Type::Ref { mutable, .. } => !mutable,
-        Type::String | Type::Array(_) | Type::TypeParam(_) | Type::Future(_) => false,
+        Type::String
+        | Type::Array(_)
+        | Type::Map(_, _)
+        | Type::Set(_)
+        | Type::TypeParam(_)
+        | Type::Future(_) => false,
         Type::Tuple(elems) => elems.iter().all(|e| is_copy_type(*e, tc, visiting)),
         Type::Struct(def_id) => {
             if !visiting.insert(*def_id) {

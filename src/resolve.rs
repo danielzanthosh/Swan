@@ -56,6 +56,8 @@ pub struct ResolutionMap {
     pub fn_param_modes: HashMap<DefId, Vec<ParamMode>>,
     pub option_def: Option<DefId>,
     pub result_def: Option<DefId>,
+    pub map_def: Option<DefId>,
+    pub set_def: Option<DefId>,
     pub builtin_print: Option<DefId>,
 }
 
@@ -198,6 +200,18 @@ impl<'a> Resolver<'a> {
         self.scopes[0].insert(res_sym, res_def);
         self.map.types_by_name.insert(res_sym, res_def);
         self.map.result_def = Some(res_def);
+
+        let map_sym = self.interner.intern("Map");
+        let map_def = self.alloc_def(map_sym, DefKind::Struct, dummy_span);
+        self.scopes[0].insert(map_sym, map_def);
+        self.map.types_by_name.insert(map_sym, map_def);
+        self.map.map_def = Some(map_def);
+
+        let set_sym = self.interner.intern("Set");
+        let set_def = self.alloc_def(set_sym, DefKind::Struct, dummy_span);
+        self.scopes[0].insert(set_sym, set_def);
+        self.map.types_by_name.insert(set_sym, set_def);
+        self.map.set_def = Some(set_def);
         for vname in ["Ok", "Err"] {
             let vsym = self.interner.intern(vname);
             let vdef = self.alloc_def(vsym, DefKind::EnumVariant, dummy_span);
@@ -478,6 +492,17 @@ impl<'a> Resolver<'a> {
                     *name_span,
                 );
             }
+            Stmt::TupleDecl { bindings, init, .. } => {
+                self.resolve_expr(init);
+                for b in bindings {
+                    self.declare_in_current_scope(
+                        b.id,
+                        b.name,
+                        DefKind::Local { mutable: b.mutable },
+                        b.span,
+                    );
+                }
+            }
             Stmt::Return { value, .. } => {
                 if let Some(expr) = value {
                     self.resolve_expr(expr);
@@ -607,9 +632,15 @@ impl<'a> Resolver<'a> {
             ExprKind::TupleIndex { target, .. } => {
                 self.resolve_expr(target);
             }
-            ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) => {
+            ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) | ExprKind::SetLit(elems) => {
                 for e in elems {
                     self.resolve_expr(e);
+                }
+            }
+            ExprKind::MapLit(pairs) => {
+                for (k, v) in pairs {
+                    self.resolve_expr(k);
+                    self.resolve_expr(v);
                 }
             }
             ExprKind::StructLit {

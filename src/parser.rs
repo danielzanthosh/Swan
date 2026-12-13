@@ -626,6 +626,126 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn is_map_lit(&self) -> bool {
+        if *self.peek_kind() != TokenKind::LBrace {
+            return false;
+        }
+        let mut idx = self.pos + 1;
+        while self
+            .tokens
+            .get(idx)
+            .is_some_and(|t| t.kind == TokenKind::Newline)
+        {
+            idx += 1;
+        }
+        let Some(first) = self.tokens.get(idx) else {
+            return false;
+        };
+        if first.kind == TokenKind::Colon
+            && self
+                .tokens
+                .get(idx + 1)
+                .is_some_and(|t| t.kind == TokenKind::RBrace)
+        {
+            return true;
+        }
+        let is_simple_key = matches!(
+            first.kind,
+            TokenKind::StringLit(_)
+                | TokenKind::IntLit(_)
+                | TokenKind::FloatLit(_)
+                | TokenKind::CharLit(_)
+                | TokenKind::True
+                | TokenKind::False
+        );
+        if is_simple_key
+            && self
+                .tokens
+                .get(idx + 1)
+                .is_some_and(|t| t.kind == TokenKind::Colon)
+        {
+            return true;
+        }
+        if matches!(first.kind, TokenKind::Ident(_))
+            && self
+                .tokens
+                .get(idx + 1)
+                .is_some_and(|t| t.kind == TokenKind::Colon)
+        {
+            // Distinguish `{ key: val }` from `{ name: Type := val }`
+            let mut j = idx + 2;
+            while let Some(t) = self.tokens.get(j) {
+                match t.kind {
+                    TokenKind::ColonEq => return false,
+                    TokenKind::Comma | TokenKind::RBrace | TokenKind::Newline | TokenKind::Eof => {
+                        return true;
+                    }
+                    _ => j += 1,
+                }
+            }
+        }
+        false
+    }
+
+    fn parse_map_lit(&mut self) -> Option<Expr> {
+        let start = self.bump().span; // '{'
+        self.skip_seps();
+        let mut pairs = Vec::new();
+        if *self.peek_kind() == TokenKind::Colon {
+            self.bump();
+            self.skip_seps();
+            let end = self.expect(&TokenKind::RBrace, "expected `}` in map literal")?;
+            return Some(Expr {
+                id: self.alloc_id(),
+                kind: ExprKind::MapLit(pairs),
+                span: start.merge(end.span),
+            });
+        }
+        while !matches!(self.peek_kind(), TokenKind::RBrace | TokenKind::Eof) {
+            let k = self.parse_expr(true)?;
+            self.expect(&TokenKind::Colon, "expected `:` after map key")?;
+            let v = self.parse_expr(true)?;
+            pairs.push((k, v));
+            self.skip_seps();
+            if *self.peek_kind() == TokenKind::Comma {
+                self.bump();
+                self.skip_seps();
+            } else {
+                break;
+            }
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close map literal")?;
+        Some(Expr {
+            id: self.alloc_id(),
+            kind: ExprKind::MapLit(pairs),
+            span: start.merge(end.span),
+        })
+    }
+
+    fn parse_set_lit(&mut self) -> Option<Expr> {
+        let start = self.bump().span; // '#'
+        self.bump(); // '{'
+        self.skip_seps();
+        let mut elems = Vec::new();
+        while !matches!(self.peek_kind(), TokenKind::RBrace | TokenKind::Eof) {
+            let e = self.parse_expr(true)?;
+            elems.push(e);
+            self.skip_seps();
+            if *self.peek_kind() == TokenKind::Comma {
+                self.bump();
+                self.skip_seps();
+            } else {
+                break;
+            }
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close set literal")?;
+        Some(Expr {
+            id: self.alloc_id(),
+            kind: ExprKind::SetLit(elems),
+            span: start.merge(end.span),
+        })
+    }
+
     fn parse_block(&mut self) -> Option<Block> {
         let lbrace = self.expect(&TokenKind::LBrace, "expected `{` to start block")?;
         let mut stmts = Vec::new();
@@ -713,6 +833,9 @@ impl<'a> Parser<'a> {
             {
                 Some(StmtOrTail::Stmt(self.parse_var_decl()?))
             }
+            TokenKind::LParen if self.is_tuple_decl() => {
+                Some(StmtOrTail::Stmt(self.parse_tuple_decl()?))
+            }
             TokenKind::Return => Some(StmtOrTail::Stmt(self.parse_return_stmt()?)),
             TokenKind::Break => Some(StmtOrTail::Stmt(self.parse_break_stmt()?)),
             TokenKind::Continue => Some(StmtOrTail::Stmt(self.parse_continue_stmt()?)),
@@ -756,6 +879,69 @@ impl<'a> Parser<'a> {
             name,
             name_span,
             ty,
+            init,
+            span,
+        })
+    }
+
+    fn is_tuple_decl(&self) -> bool {
+        if *self.peek_kind() != TokenKind::LParen {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut idx = self.pos;
+        while idx < self.tokens.len() {
+            match &self.tokens[idx].kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return self
+                            .tokens
+                            .get(idx + 1)
+                            .is_some_and(|t| t.kind == TokenKind::ColonEq);
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+            idx += 1;
+        }
+        false
+    }
+
+    fn parse_tuple_decl(&mut self) -> Option<Stmt> {
+        let start = self.bump().span; // '('
+        let mut bindings = Vec::new();
+        while !matches!(self.peek_kind(), TokenKind::RParen | TokenKind::Eof) {
+            let mut bspan = self.peek().span;
+            let mutable = if *self.peek_kind() == TokenKind::Mut {
+                bspan = self.bump().span;
+                true
+            } else {
+                false
+            };
+            let (name, nspan) =
+                self.expect_ident("expected variable name in tuple destructuring")?;
+            bindings.push(TupleBinding {
+                id: self.alloc_id(),
+                mutable,
+                name,
+                span: bspan.merge(nspan),
+            });
+            if *self.peek_kind() == TokenKind::Comma {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RParen, "expected `)` in tuple destructuring")?;
+        self.expect(&TokenKind::ColonEq, "expected `:=` in tuple destructuring")?;
+        let init = self.parse_expr(true)?;
+        let span = start.merge(init.span);
+        Some(Stmt::TupleDecl {
+            id: self.alloc_id(),
+            bindings,
             init,
             span,
         })
@@ -1368,6 +1554,8 @@ impl<'a> Parser<'a> {
                     span,
                 })
             }
+            TokenKind::Hash if matches!(self.peek_n(1), TokenKind::LBrace) => self.parse_set_lit(),
+            TokenKind::LBrace if self.is_map_lit() => self.parse_map_lit(),
             TokenKind::LBrace => {
                 let block = self.parse_block()?;
                 let span = block.span;

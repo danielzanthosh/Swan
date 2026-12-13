@@ -162,10 +162,20 @@ impl<'a> MirBuilder<'a> {
     ) -> BasicBlockId {
         let mut scope_locals: Vec<(DefId, Span)> = Vec::new();
         for stmt in &block.stmts {
-            if let Stmt::VarDecl { id, span, .. } = stmt
-                && let Some(&dest) = self.resolution.node_to_def.get(id)
-            {
-                scope_locals.push((dest, *span));
+            match stmt {
+                Stmt::VarDecl { id, span, .. } => {
+                    if let Some(&dest) = self.resolution.node_to_def.get(id) {
+                        scope_locals.push((dest, *span));
+                    }
+                }
+                Stmt::TupleDecl { bindings, .. } => {
+                    for b in bindings {
+                        if let Some(&dest) = self.resolution.node_to_def.get(&b.id) {
+                            scope_locals.push((dest, b.span));
+                        }
+                    }
+                }
+                _ => {}
             }
             bb = self.lower_stmt(stmt, bb);
         }
@@ -230,6 +240,7 @@ impl<'a> MirBuilder<'a> {
                 }
                 bb
             }
+            Stmt::TupleDecl { init, .. } => self.lower_expr(init, bb, true),
             Stmt::Return { value, .. } => {
                 if let Some(e) = value {
                     bb = self.lower_expr(e, bb, true);
@@ -572,9 +583,16 @@ impl<'a> MirBuilder<'a> {
                 bb = self.lower_expr(target, bb, false);
                 self.lower_expr(index, bb, false)
             }
-            ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) => {
+            ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) | ExprKind::SetLit(elems) => {
                 for e in elems {
                     bb = self.lower_expr(e, bb, true);
+                }
+                bb
+            }
+            ExprKind::MapLit(pairs) => {
+                for (k, v) in pairs {
+                    bb = self.lower_expr(k, bb, true);
+                    bb = self.lower_expr(v, bb, true);
                 }
                 bb
             }

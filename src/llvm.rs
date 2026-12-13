@@ -268,6 +268,10 @@ impl<'a> LlvmEmitter<'a> {
                 }
                 term
             }
+            Stmt::TupleDecl { init, .. } => {
+                let (_, term) = self.emit_expr(init);
+                term
+            }
             Stmt::Return { value, .. } => {
                 if let Some(e) = value {
                     let ety = self.tc.node_types[&e.id];

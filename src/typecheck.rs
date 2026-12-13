@@ -21,6 +21,8 @@ pub enum Type {
     Range,
     Array(TypeId),
     Tuple(Vec<TypeId>),
+    Map(TypeId, TypeId),
+    Set(TypeId),
     Struct(DefId),
     Enum(DefId),
     Applied { base: DefId, args: Vec<TypeId> },
@@ -150,6 +152,12 @@ impl TypeTable {
                 }
             }
             Type::Future(inner) => format!("Future<{}>", self.format(*inner, resolution, interner)),
+            Type::Map(k, v) => format!(
+                "Map<{}, {}>",
+                self.format(*k, resolution, interner),
+                self.format(*v, resolution, interner)
+            ),
+            Type::Set(t) => format!("Set<{}>", self.format(*t, resolution, interner)),
         }
     }
 }
@@ -325,6 +333,12 @@ impl<'a> TypeChecker<'a> {
                                     .iter()
                                     .map(|a| self.resolve_type_expr(a))
                                     .collect();
+                                if Some(def_id) == self.resolution.map_def && args.len() == 2 {
+                                    return self.types.alloc(Type::Map(args[0], args[1]));
+                                }
+                                if Some(def_id) == self.resolution.set_def && args.len() == 1 {
+                                    return self.types.alloc(Type::Set(args[0]));
+                                }
                                 return self.types.alloc(Type::Applied { base: def_id, args });
                             }
                             match self.resolution.def(def_id).kind {
@@ -765,6 +779,55 @@ impl<'a> TypeChecker<'a> {
                 }
                 self.types.unit
             }
+            Stmt::TupleDecl {
+                bindings,
+                init,
+                span,
+                ..
+            } => {
+                let init_ty = self.check_expr(init);
+                if let Type::Tuple(elems) = self.types.get(init_ty).clone() {
+                    if bindings.len() != elems.len() {
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            format!(
+                                "tuple destructuring expected {} element(s), found {}",
+                                bindings.len(),
+                                elems.len()
+                            ),
+                            *span,
+                        ));
+                        for b in bindings {
+                            if let Some(&def_id) = self.resolution.node_to_def.get(&b.id) {
+                                self.def_types.insert(def_id, self.types.error);
+                            }
+                        }
+                    } else {
+                        for (b, ety) in bindings.iter().zip(elems.iter()) {
+                            if let Some(&def_id) = self.resolution.node_to_def.get(&b.id) {
+                                self.def_types.insert(def_id, *ety);
+                            }
+                        }
+                    }
+                } else {
+                    if init_ty != self.types.error && init_ty != self.types.never {
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            format!(
+                                "cannot destructure non-tuple type `{}`",
+                                self.fmt_ty(init_ty)
+                            ),
+                            init.span,
+                        ));
+                    }
+                    for b in bindings {
+                        if let Some(&def_id) = self.resolution.node_to_def.get(&b.id) {
+                            self.def_types.insert(def_id, self.types.error);
+                        }
+                    }
+                }
+                self.types.unit
+            }
             Stmt::Return { value, span, .. } => {
                 let ret_ty = self.current_ret;
                 let val_ty = match value {
@@ -1145,6 +1208,85 @@ impl<'a> TypeChecker<'a> {
             ExprKind::TupleLit(elems) => {
                 let etys: Vec<TypeId> = elems.iter().map(|e| self.check_expr(e)).collect();
                 self.types.alloc(Type::Tuple(etys))
+            }
+            ExprKind::MapLit(pairs) => {
+                if pairs.is_empty() {
+                    if let Some(h) = hint
+                        && let Type::Map(k, v) = self.types.get(h).clone()
+                    {
+                        self.types.alloc(Type::Map(k, v))
+                    } else {
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            "cannot infer key/value types of empty map `{:}`",
+                            expr.span,
+                        ));
+                        self.types.error
+                    }
+                } else {
+                    let k_ty = self.check_expr(&pairs[0].0);
+                    let v_ty = self.check_expr(&pairs[0].1);
+                    for (k, v) in &pairs[1..] {
+                        let kt = self.check_expr(k);
+                        let vt = self.check_expr(v);
+                        if self.unify(k_ty, kt).is_none() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "mismatched map key type: expected `{}`, found `{}`",
+                                    self.fmt_ty(k_ty),
+                                    self.fmt_ty(kt)
+                                ),
+                                k.span,
+                            ));
+                        }
+                        if self.unify(v_ty, vt).is_none() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "mismatched map value type: expected `{}`, found `{}`",
+                                    self.fmt_ty(v_ty),
+                                    self.fmt_ty(vt)
+                                ),
+                                v.span,
+                            ));
+                        }
+                    }
+                    self.types.alloc(Type::Map(k_ty, v_ty))
+                }
+            }
+            ExprKind::SetLit(elems) => {
+                if elems.is_empty() {
+                    if let Some(h) = hint
+                        && let Type::Set(t) = self.types.get(h).clone()
+                    {
+                        self.types.alloc(Type::Set(t))
+                    } else {
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            "cannot infer element type of empty set `#{}`",
+                            expr.span,
+                        ));
+                        self.types.error
+                    }
+                } else {
+                    let first_ty = self.check_expr(&elems[0]);
+                    for e in &elems[1..] {
+                        let ety = self.check_expr(e);
+                        if self.unify(first_ty, ety).is_none() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "mismatched set element type: expected `{}`, found `{}`",
+                                    self.fmt_ty(first_ty),
+                                    self.fmt_ty(ety)
+                                ),
+                                e.span,
+                            ));
+                        }
+                    }
+                    self.types.alloc(Type::Set(first_ty))
+                }
             }
             ExprKind::StructLit {
                 name,
@@ -2111,6 +2253,76 @@ impl<'a> TypeChecker<'a> {
                 false
             };
 
+            if let ExprKind::Var(_) = object.kind
+                && let Some(&obj_def) = self.resolution.node_to_def.get(&object.id)
+            {
+                let mname = self.interner.resolve(*field);
+                if Some(obj_def) == self.resolution.map_def && mname == "new" {
+                    if !arg_tys.is_empty() {
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            format!("`Map.new` expects 0 arguments, found {}", arg_tys.len()),
+                            span,
+                        ));
+                    }
+                    if let Some(h) = hint
+                        && let Type::Map(k, v) = self.types.get(h).clone()
+                    {
+                        return self.types.alloc(Type::Map(k, v));
+                    }
+                    self.diags.push(Diagnostic::error(
+                        "E0308",
+                        "cannot infer types for `Map.new()`; add a type annotation like `m: Map<String, Int> := Map.new()`",
+                        span,
+                    ));
+                    return self.types.error;
+                }
+                if Some(obj_def) == self.resolution.set_def {
+                    if mname == "new" {
+                        if !arg_tys.is_empty() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`Set.new` expects 0 arguments, found {}", arg_tys.len()),
+                                span,
+                            ));
+                        }
+                        if let Some(h) = hint
+                            && let Type::Set(t) = self.types.get(h).clone()
+                        {
+                            return self.types.alloc(Type::Set(t));
+                        }
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            "cannot infer element type for `Set.new()`; add a type annotation like `s: Set<Int> := Set.new()`",
+                            span,
+                        ));
+                        return self.types.error;
+                    }
+                    if mname == "from" {
+                        if arg_tys.len() != 1 {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`Set.from` expects 1 argument, found {}", arg_tys.len()),
+                                span,
+                            ));
+                            return self.types.error;
+                        }
+                        if let Type::Array(elem) = self.types.get(arg_tys[0]).clone() {
+                            return self.types.alloc(Type::Set(elem));
+                        }
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            format!(
+                                "`Set.from` expects an array `[T]`, found `{}`",
+                                self.fmt_ty(arg_tys[0])
+                            ),
+                            args[0].span,
+                        ));
+                        return self.types.error;
+                    }
+                }
+            }
+
             if !is_enum_or_mod {
                 let obj_ty = self.check_expr(object);
                 if obj_ty == self.types.error {
@@ -2118,7 +2330,10 @@ impl<'a> TypeChecker<'a> {
                 }
                 let method_name = self.interner.resolve(*field);
                 match (self.types.get(obj_ty).clone(), method_name) {
-                    (Type::Array(_), "len") | (Type::String, "len") => {
+                    (Type::Array(_), "len")
+                    | (Type::String, "len")
+                    | (Type::Map(_, _), "len")
+                    | (Type::Set(_), "len") => {
                         if !arg_tys.is_empty() {
                             self.diags.push(Diagnostic::error(
                                 "E0308",
@@ -2128,7 +2343,10 @@ impl<'a> TypeChecker<'a> {
                         }
                         return self.types.int;
                     }
-                    (Type::Array(_), "is_empty") | (Type::String, "is_empty") => {
+                    (Type::Array(_), "is_empty")
+                    | (Type::String, "is_empty")
+                    | (Type::Map(_, _), "is_empty")
+                    | (Type::Set(_), "is_empty") => {
                         if !arg_tys.is_empty() {
                             self.diags.push(Diagnostic::error(
                                 "E0308",
@@ -2245,6 +2463,137 @@ impl<'a> TypeChecker<'a> {
                             ));
                         }
                         return self.types.unit;
+                    }
+                    (Type::Map(k_ty, v_ty), "set" | "insert") => {
+                        if arg_tys.len() != 2 {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "`{}` expects 2 arguments, found {}",
+                                    method_name,
+                                    arg_tys.len()
+                                ),
+                                span,
+                            ));
+                        } else {
+                            if self.unify(k_ty, arg_tys[0]).is_none() {
+                                self.diags.push(Diagnostic::error(
+                                    "E0308",
+                                    format!(
+                                        "mismatched map key type: expected `{}`, found `{}`",
+                                        self.fmt_ty(k_ty),
+                                        self.fmt_ty(arg_tys[0])
+                                    ),
+                                    args[0].span,
+                                ));
+                            }
+                            if self.unify(v_ty, arg_tys[1]).is_none() {
+                                self.diags.push(Diagnostic::error(
+                                    "E0308",
+                                    format!(
+                                        "mismatched map value type: expected `{}`, found `{}`",
+                                        self.fmt_ty(v_ty),
+                                        self.fmt_ty(arg_tys[1])
+                                    ),
+                                    args[1].span,
+                                ));
+                            }
+                        }
+                        return self.types.unit;
+                    }
+                    (Type::Map(k_ty, v_ty), "get") => {
+                        if arg_tys.len() != 1 {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`get` expects 1 argument, found {}", arg_tys.len()),
+                                span,
+                            ));
+                        } else if self.unify(k_ty, arg_tys[0]).is_none() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "mismatched map key type: expected `{}`, found `{}`",
+                                    self.fmt_ty(k_ty),
+                                    self.fmt_ty(arg_tys[0])
+                                ),
+                                args[0].span,
+                            ));
+                        }
+                        if let Some(opt_def) = self.resolution.option_def {
+                            return self.types.alloc(Type::Applied {
+                                base: opt_def,
+                                args: vec![v_ty],
+                            });
+                        }
+                        return self.types.error;
+                    }
+                    (Type::Map(k_ty, _), "has" | "contains" | "remove") => {
+                        if arg_tys.len() != 1 {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "`{}` expects 1 argument, found {}",
+                                    method_name,
+                                    arg_tys.len()
+                                ),
+                                span,
+                            ));
+                        } else if self.unify(k_ty, arg_tys[0]).is_none() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "mismatched map key type: expected `{}`, found `{}`",
+                                    self.fmt_ty(k_ty),
+                                    self.fmt_ty(arg_tys[0])
+                                ),
+                                args[0].span,
+                            ));
+                        }
+                        return self.types.bool;
+                    }
+                    (Type::Map(k_ty, _), "keys") => {
+                        if !arg_tys.is_empty() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`keys` expects 0 arguments, found {}", arg_tys.len()),
+                                span,
+                            ));
+                        }
+                        return self.types.alloc(Type::Array(k_ty));
+                    }
+                    (Type::Set(elem), "insert" | "add" | "has" | "contains" | "remove") => {
+                        if arg_tys.len() != 1 {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "`{}` expects 1 argument, found {}",
+                                    method_name,
+                                    arg_tys.len()
+                                ),
+                                span,
+                            ));
+                        } else if self.unify(elem, arg_tys[0]).is_none() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!(
+                                    "mismatched set element type: expected `{}`, found `{}`",
+                                    self.fmt_ty(elem),
+                                    self.fmt_ty(arg_tys[0])
+                                ),
+                                args[0].span,
+                            ));
+                        }
+                        return self.types.bool;
+                    }
+                    (Type::Set(elem), "values") => {
+                        if !arg_tys.is_empty() {
+                            self.diags.push(Diagnostic::error(
+                                "E0308",
+                                format!("`values` expects 0 arguments, found {}", arg_tys.len()),
+                                span,
+                            ));
+                        }
+                        return self.types.alloc(Type::Array(elem));
                     }
                     _ => {}
                 }
@@ -2552,6 +2901,11 @@ impl<'a> TypeChecker<'a> {
             }
             (Type::Array(pa), Type::Array(ca)) => self.infer_subst(pa, ca, subst),
             (Type::Future(pf), Type::Future(cf)) => self.infer_subst(pf, cf, subst),
+            (Type::Map(pk, pv), Type::Map(ck, cv)) => {
+                self.infer_subst(pk, ck, subst);
+                self.infer_subst(pv, cv, subst);
+            }
+            (Type::Set(pt), Type::Set(ct)) => self.infer_subst(pt, ct, subst),
             (
                 Type::Ref {
                     mutable: pm,
@@ -2613,6 +2967,15 @@ impl<'a> TypeChecker<'a> {
             Type::Future(e) => {
                 let se = self.substitute(e, subst);
                 self.types.alloc(Type::Future(se))
+            }
+            Type::Map(k, v) => {
+                let sk = self.substitute(k, subst);
+                let sv = self.substitute(v, subst);
+                self.types.alloc(Type::Map(sk, sv))
+            }
+            Type::Set(e) => {
+                let se = self.substitute(e, subst);
+                self.types.alloc(Type::Set(se))
             }
             Type::Ref { mutable, inner } => {
                 let si = self.substitute(inner, subst);

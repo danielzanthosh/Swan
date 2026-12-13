@@ -265,6 +265,10 @@ impl<'a> CGen<'a> {
                 self.type_mangle_key(inner)
             ),
             Type::Future(inner) => format!("fu_{}", self.type_mangle_key(inner)),
+            Type::Map(k, v) => {
+                format!("mp_{}_{}", self.type_mangle_key(k), self.type_mangle_key(v))
+            }
+            Type::Set(t) => format!("se_{}", self.type_mangle_key(t)),
             Type::TypeParam(sym) => format!("tp{}", sym.0),
         }
     }
@@ -316,8 +320,75 @@ impl<'a> CGen<'a> {
                 self.ensure_future_def(&cname, inner);
                 cname
             }
+            Type::Map(k, v) => {
+                let cname = format!(
+                    "swan_gmap_{}_{}",
+                    self.type_mangle_key(k),
+                    self.type_mangle_key(v)
+                );
+                self.ensure_map_def(&cname, k, v);
+                cname
+            }
+            Type::Set(t) => {
+                let cname = format!("swan_gset_{}", self.type_mangle_key(t));
+                self.ensure_set_def(&cname, t);
+                cname
+            }
             Type::TypeParam(_) => "int64_t".to_owned(),
         }
+    }
+
+    fn ensure_eq_fn(&mut self, ty_id: TypeId) -> String {
+        let key = self.type_mangle_key(ty_id);
+        let fname = format!("swan_eq_{}", key);
+        if !self.emitted_types.insert(fname.clone()) {
+            return fname;
+        }
+        let cty = self.c_type(ty_id);
+        let body = match self.effective_type(ty_id) {
+            Type::String => "return strcmp(a, b) == 0;".to_owned(),
+            Type::Int | Type::Float | Type::Bool | Type::Char => "return a == b;".to_owned(),
+            _ => "return memcmp(&a, &b, sizeof(a)) == 0;".to_owned(),
+        };
+        let _ = writeln!(
+            self.fn_defs,
+            "static inline bool {}({} a, {} b) {{ {} }}\n",
+            fname, cty, cty, body
+        );
+        fname
+    }
+
+    fn ensure_map_def(&mut self, cname: &str, k_ty: TypeId, v_ty: TypeId) {
+        if !self.emitted_types.insert(cname.to_owned()) {
+            return;
+        }
+        let kc = self.c_type(k_ty);
+        let vc = self.c_type(v_ty);
+        let eq_fn = self.ensure_eq_fn(k_ty);
+        let _ = writeln!(
+            self.type_defs,
+            "typedef struct {{ {kc} key; {vc} val; }} {cname}_kv;\ntypedef struct {{ {cname}_kv* items; size_t len; size_t cap; }} {cname};",
+        );
+        let _ = writeln!(
+            self.fn_defs,
+            "static inline void {cname}_set({cname}* m, {kc} k, {vc} v) {{\n    for (size_t i = 0; i < m->len; i++) {{ if ({eq_fn}(m->items[i].key, k)) {{ m->items[i].val = v; return; }} }}\n    if (m->len >= m->cap) {{ m->cap = m->cap ? m->cap * 2 : 8; m->items = ({cname}_kv*)realloc(m->items, m->cap * sizeof({cname}_kv)); }}\n    m->items[m->len++] = ({cname}_kv){{ k, v }};\n}}\nstatic inline bool {cname}_has(const {cname}* m, {kc} k) {{\n    for (size_t i = 0; i < m->len; i++) {{ if ({eq_fn}(m->items[i].key, k)) return true; }}\n    return false;\n}}\nstatic inline bool {cname}_try_get(const {cname}* m, {kc} k, {vc}* out) {{\n    for (size_t i = 0; i < m->len; i++) {{ if ({eq_fn}(m->items[i].key, k)) {{ *out = m->items[i].val; return true; }} }}\n    return false;\n}}\nstatic inline bool {cname}_remove({cname}* m, {kc} k) {{\n    for (size_t i = 0; i < m->len; i++) {{ if ({eq_fn}(m->items[i].key, k)) {{ m->items[i] = m->items[--m->len]; return true; }} }}\n    return false;\n}}\n",
+        );
+    }
+
+    fn ensure_set_def(&mut self, cname: &str, t_ty: TypeId) {
+        if !self.emitted_types.insert(cname.to_owned()) {
+            return;
+        }
+        let tc = self.c_type(t_ty);
+        let eq_fn = self.ensure_eq_fn(t_ty);
+        let _ = writeln!(
+            self.type_defs,
+            "typedef struct {{ {tc}* items; size_t len; size_t cap; }} {cname};",
+        );
+        let _ = writeln!(
+            self.fn_defs,
+            "static inline bool {cname}_insert({cname}* s, {tc} v) {{\n    for (size_t i = 0; i < s->len; i++) {{ if ({eq_fn}(s->items[i], v)) return false; }}\n    if (s->len >= s->cap) {{ s->cap = s->cap ? s->cap * 2 : 8; s->items = ({tc}*)realloc(s->items, s->cap * sizeof({tc})); }}\n    s->items[s->len++] = v;\n    return true;\n}}\nstatic inline bool {cname}_has(const {cname}* s, {tc} v) {{\n    for (size_t i = 0; i < s->len; i++) {{ if ({eq_fn}(s->items[i], v)) return true; }}\n    return false;\n}}\nstatic inline bool {cname}_remove({cname}* s, {tc} v) {{\n    for (size_t i = 0; i < s->len; i++) {{ if ({eq_fn}(s->items[i], v)) {{ s->items[i] = s->items[--s->len]; return true; }} }}\n    return false;\n}}\n",
+        );
     }
 
     fn ensure_future_def(&mut self, cname: &str, inner: TypeId) {
@@ -1267,6 +1338,27 @@ impl<'a> CGen<'a> {
                 let val = self.emit_expr(init, out, depth)?;
                 let _ = writeln!(out, "{}{} {} = {};", ind, cty, self.var_c_name(def_id), val);
             }
+            Stmt::TupleDecl { bindings, init, .. } => {
+                let init_ty = self.tc.node_types[&init.id];
+                let init_cty = self.c_type(init_ty);
+                let val = self.emit_expr(init, out, depth)?;
+                let tup_tmp = self.next_tmp();
+                let _ = writeln!(out, "{}{} {} = {};", ind, init_cty, tup_tmp, val);
+                for (idx, b) in bindings.iter().enumerate() {
+                    let bdef = self.resolution.node_to_def[&b.id];
+                    let bty = self.tc.def_types[&bdef];
+                    let bcty = self.c_type(bty);
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {}.f{};",
+                        ind,
+                        bcty,
+                        self.var_c_name(bdef),
+                        tup_tmp,
+                        idx
+                    );
+                }
+            }
             Stmt::Return { value, .. } => {
                 if let Some(v) = value {
                     let val = self.emit_expr(v, out, depth)?;
@@ -1331,6 +1423,25 @@ impl<'a> CGen<'a> {
                             out,
                             "{}    {} {} = {}.data[{}];",
                             ind, ecty, vname, atmp, itmp
+                        );
+                        self.emit_block(body, out, depth + 1)?;
+                        let _ = writeln!(out, "{}}}", ind);
+                    }
+                    Type::Set(elem_ty) => {
+                        let stmp = self.next_tmp();
+                        let itmp = self.next_tmp();
+                        let scty = self.c_type(iter_ty);
+                        let ecty = self.c_type(elem_ty);
+                        let _ = writeln!(out, "{}{} {} = {};", ind, scty, stmp, iter_val);
+                        let _ = writeln!(
+                            out,
+                            "{}for (size_t {} = 0; {} < {}.len; {}++) {{",
+                            ind, itmp, itmp, stmp, itmp
+                        );
+                        let _ = writeln!(
+                            out,
+                            "{}    {} {} = {}.items[{}];",
+                            ind, ecty, vname, stmp, itmp
                         );
                         self.emit_block(body, out, depth + 1)?;
                         let _ = writeln!(out, "{}}}", ind);
@@ -1559,6 +1670,29 @@ impl<'a> CGen<'a> {
                     inits.push(format!(".f{} = {}", i, ev));
                 }
                 let _ = writeln!(out, "{}{} {} = {{ {} }};", ind, cty, tmp, inits.join(", "));
+                Ok(tmp)
+            }
+            ExprKind::MapLit(pairs) => {
+                let map_ty = self.tc.node_types[&expr.id];
+                let cty = self.c_type(map_ty);
+                let tmp = self.next_tmp();
+                let _ = writeln!(out, "{}{} {} = {{0}};", ind, cty, tmp);
+                for (ke, ve) in pairs {
+                    let kv = self.emit_expr(ke, out, depth)?;
+                    let vv = self.emit_expr(ve, out, depth)?;
+                    let _ = writeln!(out, "{}{}_set(&{}, {}, {});", ind, cty, tmp, kv, vv);
+                }
+                Ok(tmp)
+            }
+            ExprKind::SetLit(elems) => {
+                let set_ty = self.tc.node_types[&expr.id];
+                let cty = self.c_type(set_ty);
+                let tmp = self.next_tmp();
+                let _ = writeln!(out, "{}{} {} = {{0}};", ind, cty, tmp);
+                for e in elems {
+                    let ev = self.emit_expr(e, out, depth)?;
+                    let _ = writeln!(out, "{}{}_insert(&{}, {});", ind, cty, tmp, ev);
+                }
                 Ok(tmp)
             }
             ExprKind::Index { target, index } => {
@@ -2187,6 +2321,41 @@ impl<'a> CGen<'a> {
             if let ExprKind::Var(_) = object.kind
                 && let Some(&obj_def) = self.resolution.node_to_def.get(&object.id)
             {
+                if Some(obj_def) == self.resolution.map_def && self.sym(*field) == "new" {
+                    let res_ty = self.tc.node_types[&call_expr.id];
+                    let cty = self.c_type(res_ty);
+                    let tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {{0}};", ind, cty, tmp);
+                    return Ok(tmp);
+                }
+                if Some(obj_def) == self.resolution.set_def {
+                    let fname = self.sym(*field);
+                    if fname == "new" {
+                        let res_ty = self.tc.node_types[&call_expr.id];
+                        let cty = self.c_type(res_ty);
+                        let tmp = self.next_tmp();
+                        let _ = writeln!(out, "{}{} {} = {{0}};", ind, cty, tmp);
+                        return Ok(tmp);
+                    }
+                    if fname == "from" {
+                        let res_ty = self.tc.node_types[&call_expr.id];
+                        let cty = self.c_type(res_ty);
+                        let arr_ty = self.tc.node_types[&args[0].id];
+                        let acty = self.c_type(arr_ty);
+                        let av = self.emit_expr(&args[0], out, depth)?;
+                        let atmp = self.next_tmp();
+                        let tmp = self.next_tmp();
+                        let idx = self.next_tmp();
+                        let _ = writeln!(out, "{}{} {} = {};", ind, acty, atmp, av);
+                        let _ = writeln!(out, "{}{} {} = {{0}};", ind, cty, tmp);
+                        let _ = writeln!(
+                            out,
+                            "{}for (size_t {} = 0; {} < {}.len; {}++) {{ {}_insert(&{}, {}.data[{}]); }}",
+                            ind, idx, idx, atmp, idx, cty, tmp, atmp, idx
+                        );
+                        return Ok(tmp);
+                    }
+                }
                 if self.resolution.def(obj_def).kind == DefKind::Module {
                     let (fn_def, _) = self.resolution.module_exports[&(obj_def, *field)];
                     if let DefKind::StdBuiltin { sig } = self.resolution.def(fn_def).kind {
@@ -2229,17 +2398,136 @@ impl<'a> CGen<'a> {
             let obj_ty = self.tc.node_types[&object.id];
             let mname = self.sym(*field);
             match (self.tc.types.get(obj_ty).clone(), mname) {
-                (Type::Array(_), "len") => {
+                (Type::Array(_), "len") | (Type::Map(_, _), "len") | (Type::Set(_), "len") => {
                     let ov = self.emit_expr(object, out, depth)?;
-                    return Ok(format!("({}).len", ov));
+                    return Ok(format!("((int64_t)({}).len)", ov));
                 }
                 (Type::String, "len") => {
                     let ov = self.emit_expr(object, out, depth)?;
                     return Ok(format!("((int64_t)strlen({}))", ov));
                 }
-                (Type::Array(_), "is_empty") => {
+                (Type::Array(_), "is_empty")
+                | (Type::Map(_, _), "is_empty")
+                | (Type::Set(_), "is_empty") => {
                     let ov = self.emit_expr(object, out, depth)?;
                     return Ok(format!("(({}).len == 0)", ov));
+                }
+                (Type::Map(_, _), "set" | "insert") => {
+                    let mcty = self.c_type(obj_ty);
+                    let olv = self.emit_lvalue(object, out, depth)?;
+                    let kv = self.emit_expr(&args[0], out, depth)?;
+                    let vv = self.emit_expr(&args[1], out, depth)?;
+                    let _ = writeln!(out, "{}{}_set(&({}), {}, {});", ind, mcty, olv, kv, vv);
+                    return Ok("SWAN_UNIT".to_owned());
+                }
+                (Type::Map(_, v_ty), "get") => {
+                    let mcty = self.c_type(obj_ty);
+                    let ov = self.emit_expr(object, out, depth)?;
+                    let mtmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, mcty, mtmp, ov);
+                    let kv = self.emit_expr(&args[0], out, depth)?;
+                    let res_ty = self.tc.node_types[&call_expr.id];
+                    let rcty = self.c_type(res_ty);
+                    let vcty = self.c_type(v_ty);
+                    let rtmp = self.next_tmp();
+                    let vtmp = self.next_tmp();
+                    let opt_def = self.resolution.option_def.expect("Option");
+                    let vars = &self.tc.enum_variants[&opt_def];
+                    let some_tag = vars
+                        .iter()
+                        .position(|(n, _, _)| self.sym(*n) == "Some")
+                        .unwrap_or(0);
+                    let none_tag = vars
+                        .iter()
+                        .position(|(n, _, _)| self.sym(*n) == "None")
+                        .unwrap_or(1);
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {{0}}; {} {}; if ({}_try_get(&{}, {}, &{})) {{ {}.tag = {}; {}.data.v{}.f0 = {}; }} else {{ {}.tag = {}; }}",
+                        ind,
+                        rcty,
+                        rtmp,
+                        vcty,
+                        vtmp,
+                        mcty,
+                        mtmp,
+                        kv,
+                        vtmp,
+                        rtmp,
+                        some_tag,
+                        rtmp,
+                        some_tag,
+                        vtmp,
+                        rtmp,
+                        none_tag
+                    );
+                    return Ok(rtmp);
+                }
+                (Type::Map(_, _), "has" | "contains") => {
+                    let mcty = self.c_type(obj_ty);
+                    let ov = self.emit_expr(object, out, depth)?;
+                    let mtmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, mcty, mtmp, ov);
+                    let kv = self.emit_expr(&args[0], out, depth)?;
+                    return Ok(format!("{}_has(&{}, {})", mcty, mtmp, kv));
+                }
+                (Type::Map(_, _), "remove") => {
+                    let mcty = self.c_type(obj_ty);
+                    let olv = self.emit_lvalue(object, out, depth)?;
+                    let kv = self.emit_expr(&args[0], out, depth)?;
+                    return Ok(format!("{}_remove(&({}), {})", mcty, olv, kv));
+                }
+                (Type::Map(_, _), "keys") => {
+                    let mcty = self.c_type(obj_ty);
+                    let ov = self.emit_expr(object, out, depth)?;
+                    let mtmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, mcty, mtmp, ov);
+                    let res_ty = self.tc.node_types[&call_expr.id];
+                    let acty = self.c_type(res_ty);
+                    let rtmp = self.next_tmp();
+                    let idx = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {{0}}; for (size_t {} = 0; {} < {}.len; {}++) {{ {}_push(&{}, {}.items[{}].key); }}",
+                        ind, acty, rtmp, idx, idx, mtmp, idx, acty, rtmp, mtmp, idx
+                    );
+                    return Ok(rtmp);
+                }
+                (Type::Set(_), "insert" | "add") => {
+                    let scty = self.c_type(obj_ty);
+                    let olv = self.emit_lvalue(object, out, depth)?;
+                    let vv = self.emit_expr(&args[0], out, depth)?;
+                    return Ok(format!("{}_insert(&({}), {})", scty, olv, vv));
+                }
+                (Type::Set(_), "has" | "contains") => {
+                    let scty = self.c_type(obj_ty);
+                    let ov = self.emit_expr(object, out, depth)?;
+                    let stmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, scty, stmp, ov);
+                    let vv = self.emit_expr(&args[0], out, depth)?;
+                    return Ok(format!("{}_has(&{}, {})", scty, stmp, vv));
+                }
+                (Type::Set(_), "remove") => {
+                    let scty = self.c_type(obj_ty);
+                    let olv = self.emit_lvalue(object, out, depth)?;
+                    let vv = self.emit_expr(&args[0], out, depth)?;
+                    return Ok(format!("{}_remove(&({}), {})", scty, olv, vv));
+                }
+                (Type::Set(_), "values") => {
+                    let scty = self.c_type(obj_ty);
+                    let ov = self.emit_expr(object, out, depth)?;
+                    let stmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, scty, stmp, ov);
+                    let res_ty = self.tc.node_types[&call_expr.id];
+                    let acty = self.c_type(res_ty);
+                    let rtmp = self.next_tmp();
+                    let idx = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {{0}}; for (size_t {} = 0; {} < {}.len; {}++) {{ {}_push(&{}, {}.items[{}]); }}",
+                        ind, acty, rtmp, idx, idx, stmp, idx, acty, rtmp, stmp, idx
+                    );
+                    return Ok(rtmp);
                 }
                 (Type::String, "is_empty") => {
                     let ov = self.emit_expr(object, out, depth)?;
@@ -3408,9 +3696,15 @@ impl<'a> CGen<'a> {
                 self.walk_expr_captures(target, bound, seen, captures);
                 self.walk_expr_captures(value, bound, seen, captures);
             }
-            ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) => {
+            ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) | ExprKind::SetLit(elems) => {
                 for e in elems {
                     self.walk_expr_captures(e, bound, seen, captures);
+                }
+            }
+            ExprKind::MapLit(pairs) => {
+                for (k, v) in pairs {
+                    self.walk_expr_captures(k, bound, seen, captures);
+                    self.walk_expr_captures(v, bound, seen, captures);
                 }
             }
             ExprKind::Index { target, index } => {
@@ -3496,6 +3790,12 @@ impl<'a> CGen<'a> {
                 Stmt::VarDecl { id, init, .. } => {
                     self.walk_expr_captures(init, bound, seen, captures);
                     bound.insert(self.resolution.node_to_def[id]);
+                }
+                Stmt::TupleDecl { bindings, init, .. } => {
+                    self.walk_expr_captures(init, bound, seen, captures);
+                    for b in bindings {
+                        bound.insert(self.resolution.node_to_def[&b.id]);
+                    }
                 }
                 Stmt::Return { value, .. } => {
                     if let Some(v) = value {

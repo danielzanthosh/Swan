@@ -458,6 +458,20 @@ impl<'a> Formatter<'a> {
                 self.out.push_str(" := ");
                 self.format_expr(init, 0);
             }
+            Stmt::TupleDecl { bindings, init, .. } => {
+                self.out.push('(');
+                for (i, b) in bindings.iter().enumerate() {
+                    if i > 0 {
+                        self.out.push_str(", ");
+                    }
+                    if b.mutable {
+                        self.out.push_str("mut ");
+                    }
+                    self.push_sym(b.name);
+                }
+                self.out.push_str(") := ");
+                self.format_expr(init, 0);
+            }
             Stmt::Return { value, .. } => {
                 self.out.push_str("return");
                 if let Some(v) = value {
@@ -615,6 +629,32 @@ impl<'a> Formatter<'a> {
                     self.format_expr(e, 0);
                 }
                 self.out.push(']');
+            }
+            ExprKind::SetLit(elems) => {
+                self.out.push_str("#{");
+                for (i, e) in elems.iter().enumerate() {
+                    if i > 0 {
+                        self.out.push_str(", ");
+                    }
+                    self.format_expr(e, 0);
+                }
+                self.out.push('}');
+            }
+            ExprKind::MapLit(pairs) => {
+                if pairs.is_empty() {
+                    self.out.push_str("{:}");
+                } else {
+                    self.out.push('{');
+                    for (i, (k, v)) in pairs.iter().enumerate() {
+                        if i > 0 {
+                            self.out.push_str(", ");
+                        }
+                        self.format_expr(k, 0);
+                        self.out.push_str(": ");
+                        self.format_expr(v, 0);
+                    }
+                    self.out.push('}');
+                }
             }
             ExprKind::TupleLit(elems) => {
                 self.out.push('(');
@@ -839,6 +879,7 @@ fn item_span(item: &Item) -> Span {
 fn stmt_span(stmt: &Stmt) -> Span {
     match stmt {
         Stmt::VarDecl { span, .. }
+        | Stmt::TupleDecl { span, .. }
         | Stmt::Return { span, .. }
         | Stmt::Break { span, .. }
         | Stmt::Continue { span, .. }

@@ -241,6 +241,10 @@ impl<'a> TypeChecker<'a> {
                     args: vec![self.types.unit, self.types.string],
                 })
             }
+            StdType::FnVoidToInt => self.types.alloc(Type::Function {
+                params: Vec::new(),
+                ret: self.types.int,
+            }),
         }
     }
 
@@ -480,12 +484,52 @@ impl<'a> TypeChecker<'a> {
                 Item::Function(func) => {
                     self.register_fn_sig(func, None);
                 }
+                Item::Trait(t) => {
+                    // Trait method signatures are checked when implemented on concrete types
+                    let _ = t;
+                }
                 Item::Impl(imp) => {
                     if let Some(&target_def) = self.resolution.node_to_def.get(&imp.id) {
-                        let self_ty = self.def_types.get(&target_def).copied();
+                        self.active_type_params.extend(&imp.generic_params);
+                        let self_ty = if !imp.generic_params.is_empty() {
+                            let args: Vec<TypeId> = imp
+                                .generic_params
+                                .iter()
+                                .map(|g| self.types.alloc(Type::TypeParam(*g)))
+                                .collect();
+                            Some(self.types.alloc(Type::Applied {
+                                base: target_def,
+                                args,
+                            }))
+                        } else {
+                            self.def_types.get(&target_def).copied()
+                        };
                         for method in &imp.methods {
                             self.register_fn_sig(method, self_ty);
                         }
+                        if let Some(tn) = imp.trait_name {
+                            for tr_item in &program.items {
+                                if let Item::Trait(tr) = tr_item
+                                    && tr.name == tn
+                                {
+                                    for req in &tr.methods {
+                                        if !imp.methods.iter().any(|m| m.name == req.name) {
+                                            let m_str = self.interner.resolve(req.name);
+                                            let t_str = self.interner.resolve(tn);
+                                            self.diags.push(Diagnostic::error(
+                                                "E0308",
+                                                format!(
+                                                    "missing method `{}` in impl of trait `{}`",
+                                                    m_str, t_str
+                                                ),
+                                                imp.span,
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        self.active_type_params.clear();
                     }
                 }
                 Item::Import(imp) => {
@@ -502,10 +546,16 @@ impl<'a> TypeChecker<'a> {
         for item in &program.items {
             match item {
                 Item::Function(func) => self.check_fn_body(func),
+                Item::Trait(t) => {
+                    // Trait method signatures are checked when implemented on concrete types
+                    let _ = t;
+                }
                 Item::Impl(imp) => {
+                    self.active_type_params.extend(&imp.generic_params);
                     for method in &imp.methods {
                         self.check_fn_body(method);
                     }
+                    self.active_type_params.clear();
                 }
                 Item::Struct(_) | Item::Enum(_) => {}
                 Item::Import(imp) => {
@@ -523,7 +573,8 @@ impl<'a> TypeChecker<'a> {
         let Some(&fn_def) = self.resolution.node_to_def.get(&func.id) else {
             return;
         };
-        self.active_type_params = func.generic_params.clone();
+        let prev_active = self.active_type_params.clone();
+        self.active_type_params.extend(&func.generic_params);
         self.generic_params
             .insert(fn_def, func.generic_params.clone());
         let mut param_tys = Vec::with_capacity(func.params.len());
@@ -544,7 +595,7 @@ impl<'a> TypeChecker<'a> {
             Some(rt) => self.resolve_type_expr(rt),
             None => self.types.unit,
         };
-        self.active_type_params.clear();
+        self.active_type_params = prev_active;
         let fn_ty = self.types.alloc(Type::Function {
             params: param_tys,
             ret: ret_ty,
@@ -556,7 +607,8 @@ impl<'a> TypeChecker<'a> {
         let Some(&fn_def) = self.resolution.node_to_def.get(&func.id) else {
             return;
         };
-        self.active_type_params = func.generic_params.clone();
+        let prev_active = self.active_type_params.clone();
+        self.active_type_params.extend(&func.generic_params);
         let ret_ty = match self
             .def_types
             .get(&fn_def)
@@ -567,7 +619,7 @@ impl<'a> TypeChecker<'a> {
         };
         self.current_ret = ret_ty;
         let body_ty = self.check_block(&func.body);
-        self.active_type_params.clear();
+        self.active_type_params = prev_active;
         if self.unify(ret_ty, body_ty).is_none() {
             let expected = self.fmt_ty(ret_ty);
             let found = self.fmt_ty(body_ty);
@@ -1118,11 +1170,29 @@ impl<'a> TypeChecker<'a> {
         if obj_ty == self.types.error {
             return self.types.error;
         }
-        if let Type::Struct(def_id) = self.types.get(obj_ty).clone()
-            && let Some(fields) = self.struct_fields.get(&def_id)
-            && let Some((_, fty)) = fields.iter().find(|(n, _)| *n == field)
-        {
-            return *fty;
+        match self.types.get(obj_ty).clone() {
+            Type::Struct(def_id) => {
+                if let Some(fields) = self.struct_fields.get(&def_id)
+                    && let Some((_, fty)) = fields.iter().find(|(n, _)| *n == field)
+                {
+                    return *fty;
+                }
+            }
+            Type::Applied { base, args } => {
+                if let Some(fields) = self.struct_fields.get(&base)
+                    && let Some((_, fty)) = fields.iter().find(|(n, _)| *n == field)
+                {
+                    let fty = *fty;
+                    let mut subst = HashMap::new();
+                    if let Some(gps) = self.generic_params.get(&base) {
+                        for (gp, arg) in gps.iter().zip(args.iter()) {
+                            subst.insert(*gp, *arg);
+                        }
+                    }
+                    return self.substitute(fty, &subst);
+                }
+            }
+            _ => {}
         }
         let f_str = self.interner.resolve(field);
         self.diags.push(Diagnostic::error(
@@ -1157,7 +1227,14 @@ impl<'a> TypeChecker<'a> {
             return self.types.error;
         }
         let expected_fields = self.struct_fields.get(&def_id).cloned().unwrap_or_default();
+        let gps = self
+            .generic_params
+            .get(&def_id)
+            .cloned()
+            .unwrap_or_default();
+        let mut subst = HashMap::new();
         let mut seen = HashSet::new();
+        let mut field_vals = Vec::new();
         for f in fields {
             let val_ty = self.check_expr(&f.value);
             if !seen.insert(f.name) {
@@ -1170,17 +1247,10 @@ impl<'a> TypeChecker<'a> {
                 continue;
             }
             if let Some((_, exp_ty)) = expected_fields.iter().find(|(n, _)| *n == f.name) {
-                if self.unify(*exp_ty, val_ty).is_none() {
-                    self.diags.push(Diagnostic::error(
-                        "E0308",
-                        format!(
-                            "mismatched field type: expected `{}`, found `{}`",
-                            self.fmt_ty(*exp_ty),
-                            self.fmt_ty(val_ty)
-                        ),
-                        f.value.span,
-                    ));
+                if !gps.is_empty() {
+                    self.infer_subst(*exp_ty, val_ty, &mut subst);
                 }
+                field_vals.push((f.name, *exp_ty, val_ty, f.value.span));
             } else {
                 let fnm = self.interner.resolve(f.name);
                 let snm = self.interner.resolve(name);
@@ -1188,6 +1258,20 @@ impl<'a> TypeChecker<'a> {
                     "E0301",
                     format!("struct `{}` has no field `{}`", snm, fnm),
                     f.name_span,
+                ));
+            }
+        }
+        for (_, exp_ty, val_ty, vspan) in field_vals {
+            let concrete_exp = self.substitute(exp_ty, &subst);
+            if self.unify(concrete_exp, val_ty).is_none() {
+                self.diags.push(Diagnostic::error(
+                    "E0308",
+                    format!(
+                        "mismatched field type: expected `{}`, found `{}`",
+                        self.fmt_ty(concrete_exp),
+                        self.fmt_ty(val_ty)
+                    ),
+                    vspan,
                 ));
             }
         }
@@ -1202,7 +1286,15 @@ impl<'a> TypeChecker<'a> {
                 ));
             }
         }
-        self.def_types[&def_id]
+        if !gps.is_empty() {
+            let args: Vec<TypeId> = gps
+                .iter()
+                .map(|g| subst.get(g).copied().unwrap_or(self.types.error))
+                .collect();
+            self.types.alloc(Type::Applied { base: def_id, args })
+        } else {
+            self.def_types[&def_id]
+        }
     }
 
     fn check_match(&mut self, scrutinee: &Expr, arms: &[MatchArm], span: Span) -> TypeId {
@@ -1734,17 +1826,33 @@ impl<'a> TypeChecker<'a> {
                     }
                     _ => {}
                 }
-                let type_def = match self.types.get(obj_ty) {
-                    Type::Struct(d) | Type::Enum(d) => Some(*d),
-                    _ => None,
+                let mut deref_obj = obj_ty;
+                while let Type::Ref { inner, .. } = self.types.get(deref_obj).clone() {
+                    deref_obj = inner;
+                }
+                let (type_def, type_args) = match self.types.get(deref_obj).clone() {
+                    Type::Struct(d) | Type::Enum(d) => (Some(d), Vec::new()),
+                    Type::Applied { base, args } => (Some(base), args),
+                    _ => (None, Vec::new()),
                 };
                 if let Some(td) = type_def
                     && let Some(&method_def) = self.resolution.methods.get(&(td, *field))
                 {
                     let fn_ty = self.def_types[&method_def];
                     if let Type::Function { params, ret } = self.types.get(fn_ty).clone() {
-                        // First param is `self`
-                        let expected_args = &params[1..];
+                        let mut subst = HashMap::new();
+                        if !type_args.is_empty()
+                            && let Some(gps) = self.generic_params.get(&td)
+                        {
+                            for (gp, ta) in gps.iter().zip(type_args.iter()) {
+                                subst.insert(*gp, *ta);
+                            }
+                        }
+                        let expected_args: Vec<TypeId> = params[1..]
+                            .iter()
+                            .map(|p| self.substitute(*p, &subst))
+                            .collect();
+                        let inst_ret = self.substitute(ret, &subst);
                         if expected_args.len() != arg_tys.len() {
                             self.diags.push(Diagnostic::error(
                                 "E0308",
@@ -1755,7 +1863,7 @@ impl<'a> TypeChecker<'a> {
                                 ),
                                 span,
                             ));
-                            return ret;
+                            return inst_ret;
                         }
                         for ((pty, aty), aexpr) in
                             expected_args.iter().zip(arg_tys.iter()).zip(args.iter())
@@ -1773,7 +1881,7 @@ impl<'a> TypeChecker<'a> {
                             }
                         }
                         self.node_types.insert(callee.id, fn_ty);
-                        return ret;
+                        return inst_ret;
                     }
                 }
                 let m_str = self.interner.resolve(*field);

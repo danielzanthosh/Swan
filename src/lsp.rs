@@ -712,6 +712,14 @@ impl LspServer {
                         ("children", Json::Array(children)),
                     ]));
                 }
+                Item::Trait(t) => {
+                    syms.push(Json::obj(vec![
+                        ("name", Json::Str(doc.interner.resolve(t.name).to_owned())),
+                        ("kind", Json::Int(11)), // Interface
+                        ("range", span_to_lsp_range(file, t.span)),
+                        ("selectionRange", span_to_lsp_range(file, t.name_span)),
+                    ]));
+                }
                 Item::Impl(imp) => {
                     for m in &imp.methods {
                         syms.push(Json::obj(vec![
@@ -783,7 +791,7 @@ impl LspServer {
                             ("kind", Json::Int(13)),
                         ]));
                     }
-                    Item::Impl(_) | Item::Import(_) => {}
+                    Item::Trait(_) | Item::Impl(_) | Item::Import(_) => {}
                 }
             }
         }
@@ -841,6 +849,9 @@ fn find_node_at(program: &Program, offset: u32) -> Option<AstHit<'_>> {
         match item {
             Item::Function(f) if span_contains(f.span, offset) => {
                 return find_in_fn(f, offset);
+            }
+            Item::Trait(t) if span_contains(t.name_span, offset) => {
+                return Some(AstHit::Decl(t.id, t.name));
             }
             Item::Impl(imp) if span_contains(imp.span, offset) => {
                 for m in &imp.methods {
@@ -1356,6 +1367,14 @@ fn collect_item_tokens(item: &Item, doc: &AnalyzedDoc, file: &SourceFile, out: &
                 }
             }
         }
+        Item::Trait(t) => {
+            out.push(SemToken {
+                start: t.name_span.start,
+                end: t.name_span.end,
+                kind: TOK_TYPE,
+                mods: MOD_DECLARATION,
+            });
+        }
         Item::Impl(imp) => {
             out.push(SemToken {
                 start: imp.target_span.start,
@@ -1528,6 +1547,7 @@ fn collect_expr_tokens(
                     }
                     DefKind::StdBuiltin { .. } => (TOK_FUNCTION, MOD_DEFAULT_LIBRARY),
                     DefKind::Struct => (TOK_STRUCT, 0),
+                    DefKind::Trait => (TOK_TYPE, 0),
                     DefKind::Enum => (TOK_ENUM, 0),
                     DefKind::EnumVariant => {
                         let name_str = doc.interner.resolve(*sym);

@@ -856,3 +856,140 @@ main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn generic_impl_traits_and_drop_work_in_both_interpreter_and_native_exe() {
+    let dir = std::env::temp_dir().join("swan_traits_drop_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let swan_src = dir.join("main.swan");
+    std::fs::write(
+        &swan_src,
+        r#"
+struct Box<T> {
+    val: T,
+}
+
+impl Box<T> {
+    get(self) -> T {
+        self.val
+    }
+}
+
+trait Show {
+    show(self) -> String
+}
+
+struct Tag {
+    name: String,
+}
+
+impl Show for Tag {
+    show(self) -> String {
+        "tag:\(self.name)"
+    }
+}
+
+struct Guard {
+    label: String,
+}
+
+impl Drop for Guard {
+    drop(mut self) {
+        print("drop:\(self.label)")
+    }
+}
+
+main() {
+    b := Box { val: 42 }
+    print(b.get())
+
+    t := Tag { name: "v1" }
+    print(t.show())
+
+    g1 := Guard { label: "first" }
+    g2 := Guard { label: "second" }
+    print("body")
+}
+"#,
+    )
+    .unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interpreter runs traits+drop");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("traits_drop.exe")
+    } else {
+        dir.join("traits_drop")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, true)
+        .expect("native compile traits+drop succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert_eq!(native_out, "42\ntag:v1\nbody\ndrop:second\ndrop:first\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn std_time_and_sync_concurrency_work_in_both_interpreter_and_native_exe() {
+    let dir = std::env::temp_dir().join("swan_time_sync_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let swan_src = dir.join("main.swan");
+    std::fs::write(
+        &swan_src,
+        r#"
+import std.time
+import std.sync
+
+main() {
+    t0 := time.now_ms()
+    time.sleep_ms(5)
+    t1 := time.now_ms()
+    print(t1 >= t0)
+
+    base := 10
+    h1 := sync.spawn(() => base + 5)
+    h2 := sync.spawn(() => base * 3)
+    print(sync.join(h1) + sync.join(h2))
+}
+"#,
+    )
+    .unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interpreter runs time+sync");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("time_sync.exe")
+    } else {
+        dir.join("time_sync")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, true)
+        .expect("native compile time+sync succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert_eq!(native_out, "true\n45\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

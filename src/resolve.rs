@@ -15,6 +15,7 @@ pub enum DefKind {
     Struct,
     Enum,
     EnumVariant,
+    Trait,
     Module,
     StdBuiltin { sig: &'static StdFnSig },
     BuiltinPrint,
@@ -38,8 +39,11 @@ pub struct ResolutionMap {
     pub node_to_def: HashMap<NodeId, DefId>,
     pub functions_by_name: HashMap<Symbol, DefId>,
     pub types_by_name: HashMap<Symbol, DefId>,
+    pub traits_by_name: HashMap<Symbol, DefId>,
     /// `(type_def_id, method_name) -> method_def_id`
     pub methods: HashMap<(DefId, Symbol), DefId>,
+    /// `type_def_id -> drop_method_def_id` for `impl Drop for Type`
+    pub drop_impls: HashMap<DefId, DefId>,
     /// `(enum_def_id, variant_name) -> variant_def_id`
     pub enum_variants: HashMap<(DefId, Symbol), DefId>,
     /// `(module_def_id, item_name) -> (item_def_id, is_pub)`
@@ -278,6 +282,11 @@ impl<'a> Resolver<'a> {
                         self.map.enum_variants.insert((enum_def, v.name), v_def);
                     }
                 }
+                Item::Trait(t) => {
+                    let def_id = self.alloc_def(t.name, DefKind::Trait, t.name_span);
+                    self.map.node_to_def.insert(t.id, def_id);
+                    self.map.traits_by_name.insert(t.name, def_id);
+                }
                 Item::Impl(_) => {}
                 Item::Import(imp) => {
                     let mod_name = imp
@@ -334,6 +343,23 @@ impl<'a> Resolver<'a> {
                     continue;
                 };
                 self.map.node_to_def.insert(imp.id, target_def);
+                let is_drop_trait = if let Some(tn) = imp.trait_name {
+                    let tname = self.interner.resolve(tn).to_owned();
+                    if tname == "Drop" {
+                        true
+                    } else {
+                        if !self.map.traits_by_name.contains_key(&tn) {
+                            self.diags.push(Diagnostic::error(
+                                "E0200",
+                                format!("cannot find trait `{}` in this scope", tname),
+                                imp.trait_span.unwrap_or(imp.span),
+                            ));
+                        }
+                        false
+                    }
+                } else {
+                    false
+                };
                 for method in &imp.methods {
                     if let Some(&prev_m) = self.map.methods.get(&(target_def, method.name)) {
                         let prev_span = self.map.def(prev_m).span;
@@ -354,6 +380,9 @@ impl<'a> Resolver<'a> {
                     self.map
                         .fn_param_modes
                         .insert(m_def, method.params.iter().map(|p| p.mode).collect());
+                    if is_drop_trait && self.interner.resolve(method.name) == "drop" {
+                        self.map.drop_impls.insert(target_def, m_def);
+                    }
                 }
             }
         }
@@ -367,7 +396,7 @@ impl<'a> Resolver<'a> {
                         self.resolve_function(method);
                     }
                 }
-                Item::Struct(_) | Item::Enum(_) => {}
+                Item::Struct(_) | Item::Enum(_) | Item::Trait(_) => {}
                 Item::Import(imp) => {
                     self.push_scope();
                     // Allow functions inside the imported module to call each other

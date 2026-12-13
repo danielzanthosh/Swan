@@ -5,6 +5,7 @@ pub mod driver;
 pub mod fmt;
 pub mod interp;
 pub mod lexer;
+pub mod llvm;
 pub mod lsp;
 pub mod mir;
 pub mod ownership;

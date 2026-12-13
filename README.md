@@ -3,7 +3,7 @@
 > **Write at the level you think. Control at the level you need.**
 
 **Version:** `0.1.0` (Pre-Alpha)  
-**Execution Model:** Supports both a **tree-walking interpreter** (`swan run`) and **native executable compilation** (`swan build` / `swanc`, emitting C11 compiled via system `gcc`/`clang`/`cc` to standalone `.exe`/ELF binaries). Future LLVM IR optimization is planned for Phase 6.2.
+**Execution Model:** Supports both a **tree-walking interpreter** (`swan run`) and **native executable compilation** (`swan build` / `swanc`, emitting C11 compiled via system `gcc`/`clang`/`cc` to standalone `.exe`/ELF binaries with `-g` debug info in debug builds and `-O2` in release builds), plus textual LLVM IR emission (`swanc --emit llvm-ir`).
 
 ---
 
@@ -11,11 +11,11 @@
 
 - **Types & Bindings**: `Int` (`i64`), `Float` (`f64`), `Bool`, `Char`, `String` (with `\(...)` interpolation), `Unit`, `:=` immutable bindings, `mut` mutable bindings, local type inference.
 - **Control Flow**: `if`/`else` expressions, `while`, `loop`, `for ... in` (over ranges `..` / `..=` and arrays), `return`, `break`, `continue`.
-- **Data Modeling & Pattern Matching**: `struct`, `impl` methods (`self`), `enum` with associated values, `match` expressions with compile-time exhaustiveness checking.
+- **Data Modeling, Traits & Pattern Matching**: `struct`, generic `impl Box<T>` methods, `trait` & `impl Trait for Type` (including deterministic `Drop` hooks), `enum` with associated values, and `match` expressions with compile-time exhaustiveness checking.
 - **Collections & Functional**: Arrays (`[T]`, indexing, `.len()`, `.push()`), tuples (`(T1, T2)`, `.0`), closures (`x => x + 1`), and data-first pipelines (`|>`).
 - **Generics & Error Handling**: Generic functions/structs/enums, prelude `Option<T>` (`Some`, `None`) and `Result<T, E>` (`Ok`, `Err`), and `?` error propagation.
 - **Modules & Ownership**: Multi-file `import` with `pub` visibility enforcement, CFG MIR lowering, borrow-by-default parameters with `mut` exclusive borrows (`E0502`) and explicit `own` ownership transfer, first-class `&T` / `&mut T` references with NLL-style cross-statement borrow checking (`E0502`, `E0505`, `E0506`, `E0515`), fixed-point use-after-move (`E0382`) / borrowed-move (`E0383`) checking, and deterministic MIR `Drop` insertion.
-- **Standard Library (`import std.*`)**: Built-in `std.math`, `std.strings`, `std.io` (`read_line`, `write`, `eprint`), `std.fs`, and `std.env` working identically in both the interpreter and native binaries.
+- **Standard Library (`import std.*`)**: Built-in `std.math`, `std.strings`, `std.io` (`read_line`, `write`, `eprint`), `std.fs`, `std.env`, `std.time` (`now_ms`, `sleep_ms`), and `std.sync` (`spawn`, `join` backed by OS threads in native builds) working identically in both the interpreter and native binaries.
 - **Tooling**: `swan new`, `swan init`, `swan build`, `swan run`, `swan check`, `swan test`, `swan fmt`, `swan doc`, `swan clean`, `swan lsp`, `swanc`, plus [VS Code](editors/vscode/README.md) and [Zed](editors/zed/README.md) extensions.
 
 ---

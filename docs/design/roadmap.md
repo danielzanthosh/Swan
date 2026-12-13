@@ -51,21 +51,24 @@
 
 - **Phase 5 (`0.2.0`) — First-Class References & Borrow Checker**:
   - `[Implemented]` (`src/typecheck.rs`, `src/mir.rs`, `src/ownership.rs`, `src/interp.rs`, `src/codegen.rs`): First-class `&T` / `&mut T` reference types, `&x` / `&mut x` / `*r` dereferencing (with auto-deref field access), NLL-style liveness-based cross-statement aliasing-XOR-mutability (`E0502`, `E0505`, `E0506`), and dangling-local-reference rejection (`E0515`).
-  - `[Proposed]`: Explicit lifetime parameters (`'a`) for multi-input reference-returning functions and user-defined `Drop` trait hooks.
-- **Phase 6 (`0.3.0`) — Native Compilation**:
-  - `[Implemented]` (`src/codegen.rs`): Native C11 code generation compiled via system `gcc`/`clang`/`cc` into standalone executables (`swan build`, `swanc`), including generic function/enum monomorphization, closures with captured environments, first-class function values, indirect calls, and semantic-equivalence tests against the interpreter.
-  - `[Proposed]` (Phase 6.2): Direct MIR-to-LLVM IR lowering and DWARF/PDB debug info.
+  - `[Implemented]` (`src/ast.rs`, `src/parser.rs`, `src/resolve.rs`, `src/interp.rs`, `src/codegen.rs`): User-defined `Drop` trait (`impl Drop for Type { drop(mut self) { ... } }`) executed deterministically at scope exit in reverse declaration order.
+- **Phase 6 (`0.3.0`) — Native Compilation & LLVM IR**:
+  - `[Implemented]` (`src/codegen.rs`): Native C11 code generation compiled via system `gcc`/`clang`/`cc` into standalone executables (`swan build`, `swanc`), with `-g` debug info in debug builds, generic function/struct/enum monomorphization, closures with captured environments, first-class function values, indirect calls, and semantic-equivalence tests against the interpreter.
+  - `[Implemented]` (`src/llvm.rs`, `swanc --emit llvm-ir`): Textual LLVM IR emitter lowering functions, control flow, arithmetic, variables, and `print` calls to target-independent LLVM IR.
 
 ---
 
 ## 4. Long-Term Goals
 
 - **Phase 7 (`0.4.0+`) — Ecosystem & Standard Library**:
-  - `[Implemented]` (`src/stdlib.rs`): Built-in `std.math`, `std.strings`, `std.io`, `std.fs`, and `std.env` supported in both interpreter and native C11 codegen.
-  - `[Proposed]`: Traits/protocols, package manager (`swan add`/`remove`), and expanded `std` (`net`, `collections`, `time`).
+  - `[Implemented]` (`src/stdlib.rs`): Built-in `std.math`, `std.strings`, `std.io`, `std.fs`, `std.env`, `std.time`, and `std.sync` supported in both interpreter and native C11 codegen.
+  - `[Implemented]` (`src/parser.rs`, `src/typecheck.rs`): `trait` declarations, `impl Trait for Type` completeness checking, generic `impl Box<T>` methods, and generic struct literal type inference.
+  - `[Proposed]`: Package registry (`swan add`/`remove`) and `std.net` / `std.collections` (`HashMap`).
 
 ---
 
 ## 5. Deferred or Speculative Features
 
-- **Phase 8 — Concurrency & UI** (`[Speculative]`): Structured concurrency, `async`/`await`, data-race prevention, WebAssembly target, and declarative UI components.
+- **Phase 8 — Concurrency & UI**:
+  - `[Implemented]` (`src/stdlib.rs`, `src/interp.rs`, `src/codegen.rs`): OS-thread task concurrency via `std.sync.spawn` / `std.sync.join` (`CreateThread` on Windows, `pthread_create` on POSIX).
+  - `[Speculative]`: `async`/`await`, WebAssembly target, and declarative UI components.

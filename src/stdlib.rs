@@ -9,6 +9,7 @@ pub enum StdType {
     OptionString,
     ResultString,
     ResultUnit,
+    FnVoidToInt,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -190,6 +191,36 @@ const ENV_FNS: &[StdFnSig] = &[
     },
 ];
 
+const TIME_FNS: &[StdFnSig] = &[
+    StdFnSig {
+        module: "time",
+        name: "now_ms",
+        params: &[],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "time",
+        name: "sleep_ms",
+        params: &[StdType::Int],
+        ret: StdType::Unit,
+    },
+];
+
+const SYNC_FNS: &[StdFnSig] = &[
+    StdFnSig {
+        module: "sync",
+        name: "spawn",
+        params: &[StdType::FnVoidToInt],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "sync",
+        name: "join",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+];
+
 pub fn module_functions(module_name: &str) -> Option<&'static [StdFnSig]> {
     match module_name {
         "math" => Some(MATH_FNS),
@@ -197,6 +228,8 @@ pub fn module_functions(module_name: &str) -> Option<&'static [StdFnSig]> {
         "io" => Some(IO_FNS),
         "fs" => Some(FS_FNS),
         "env" => Some(ENV_FNS),
+        "time" => Some(TIME_FNS),
+        "sync" => Some(SYNC_FNS),
         _ => None,
     }
 }

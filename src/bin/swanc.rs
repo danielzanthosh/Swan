@@ -9,6 +9,7 @@ use swan::diagnostics::DiagnosticBag;
 use swan::diagnostics::color::{self, ColorMode};
 use swan::driver::{check_file, run_file};
 use swan::lexer::lex;
+use swan::llvm::compile_file_to_llvm_ir;
 use swan::mir::lower_program;
 use swan::ownership::check_ownership;
 use swan::parser::parse;
@@ -33,7 +34,7 @@ fn print_help() {
     println!("    -o <FILENAME>               Write native binary to <FILENAME>");
     println!("        --out-dir <DIR>         Write output to <DIR>");
     println!(
-        "        --emit <TYPE>           Comma-separated: bin, check, ast, mir, run (default: bin)"
+        "        --emit <TYPE>           Comma-separated: bin, llvm-ir, check, ast, mir, run (default: bin)"
     );
     println!("    -O                          Equivalent to --opt-level 2");
     println!("        --opt-level <0|1|2|3>   Optimization level (0-1 debug, 2-3 release)");
@@ -201,6 +202,13 @@ fn main() {
             "check" => {}
             "ast" => print_ast(&input_path),
             "mir" => print_mir(&input_path),
+            "llvm-ir" => match compile_file_to_llvm_ir(&input_path) {
+                Ok(ir) => print!("{}", ir),
+                Err(e) => {
+                    eprint_err_msg(&e);
+                    process::exit(1);
+                }
+            },
             "run" => {
                 let mut stdout = io::stdout().lock();
                 if let Err(e) = run_file(&input_path, &mut stdout) {

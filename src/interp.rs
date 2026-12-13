@@ -226,6 +226,8 @@ pub fn interpret_function<'a>(
         resolution,
         interner,
         frames: Vec::new(),
+        tasks: HashMap::new(),
+        next_task_id: 1,
         output,
     };
     interp.call_function(target_fn, Vec::new(), target_fn.span)
@@ -236,6 +238,8 @@ struct Interpreter<'a, 'w> {
     resolution: &'a ResolutionMap,
     interner: &'a StringInterner,
     frames: Vec<HashMap<DefId, Value>>,
+    tasks: HashMap<i64, Value>,
+    next_task_id: i64,
     output: &'w mut dyn Write,
 }
 
@@ -283,17 +287,45 @@ impl<'a, 'w> Interpreter<'a, 'w> {
     }
 
     fn eval_block(&mut self, block: &Block) -> Result<Flow, RuntimeError> {
+        let mut drop_vars: Vec<(DefId, DefId, Span)> = Vec::new();
         for stmt in &block.stmts {
             match self.eval_stmt(stmt)? {
-                Flow::Value(_) => {}
-                other @ (Flow::Return(_) | Flow::Break | Flow::Continue) => return Ok(other),
+                Flow::Value(_) => {
+                    if let Stmt::VarDecl { id, span, .. } = stmt
+                        && let Some(&var_def) = self.resolution.node_to_def.get(id)
+                        && let Some(Value::Struct { def_id, .. }) =
+                            self.frames.last().and_then(|f| f.get(&var_def))
+                    {
+                        let sdef = *def_id;
+                        if let Some(&drop_def) = self.resolution.drop_impls.get(&sdef) {
+                            drop_vars.push((var_def, drop_def, *span));
+                        }
+                    }
+                }
+                other @ (Flow::Return(_) | Flow::Break | Flow::Continue) => {
+                    self.run_drops(&drop_vars)?;
+                    return Ok(other);
+                }
             }
         }
-        if let Some(tail) = &block.tail {
-            self.eval_expr(tail)
+        let res = if let Some(tail) = &block.tail {
+            self.eval_expr(tail)?
         } else {
-            Ok(Flow::Value(Value::Unit))
+            Flow::Value(Value::Unit)
+        };
+        self.run_drops(&drop_vars)?;
+        Ok(res)
+    }
+
+    fn run_drops(&mut self, drop_vars: &[(DefId, DefId, Span)]) -> Result<(), RuntimeError> {
+        for &(var_def, drop_def, span) in drop_vars.iter().rev() {
+            if let Some(val) = self.current_frame_mut().get(&var_def).cloned()
+                && let Some(&func) = self.functions.get(&drop_def)
+            {
+                let _ = self.call_function(func, vec![val], span)?;
+            }
         }
+        Ok(())
     }
 
     fn eval_stmt(&mut self, stmt: &Stmt) -> Result<Flow, RuntimeError> {
@@ -1061,6 +1093,40 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                             fields: Vec::new(),
                         }),
                     }
+                }
+                _ => unreachable!(),
+            },
+            ("time", "now_ms") => {
+                let ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                Ok(Value::Int(ms))
+            }
+            ("time", "sleep_ms") => match args[0] {
+                Value::Int(ms) => {
+                    if ms > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+                    }
+                    Ok(Value::Unit)
+                }
+                _ => unreachable!(),
+            },
+            ("sync", "spawn") => {
+                let id = self.next_task_id;
+                self.next_task_id += 1;
+                self.tasks.insert(id, args.into_iter().next().unwrap());
+                Ok(Value::Int(id))
+            }
+            ("sync", "join") => match args[0] {
+                Value::Int(id) => {
+                    let Some(task_fn) = self.tasks.remove(&id) else {
+                        return Err(RuntimeError {
+                            message: format!("invalid task handle `{}` in std.sync.join", id),
+                            span,
+                        });
+                    };
+                    self.invoke_value(task_fn, Vec::new(), span)
                 }
                 _ => unreachable!(),
             },

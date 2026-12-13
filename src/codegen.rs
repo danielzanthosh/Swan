@@ -98,7 +98,7 @@ pub fn compile_file_to_executable(
     if release {
         cmd.arg("-O2");
     } else {
-        cmd.arg("-O0");
+        cmd.arg("-O0").arg("-g");
     }
     cmd.arg("-w").arg(&c_path).arg("-o").arg(out_exe);
     if !cfg!(windows) {
@@ -527,7 +527,17 @@ impl<'a> CGen<'a> {
 
     fn generate(&mut self, program: &'a Program) -> Result<(), String> {
         self.out.push_str(
-            "#include <stdio.h>\n\
+            "#define _POSIX_C_SOURCE 200809L\n\
+             #ifdef _WIN32\n\
+             #define WIN32_LEAN_AND_MEAN\n\
+             #define NOMINMAX\n\
+             #include <windows.h>\n\
+             #else\n\
+             #include <time.h>\n\
+             #include <unistd.h>\n\
+             #include <pthread.h>\n\
+             #endif\n\
+             #include <stdio.h>\n\
              #include <stdlib.h>\n\
              #include <stdint.h>\n\
              #include <stdbool.h>\n\
@@ -537,6 +547,58 @@ impl<'a> CGen<'a> {
              #include <ctype.h>\n\n\
              static int swan_argc = 0;\n\
              static char** swan_argv = NULL;\n\n\
+             static inline int64_t swan_std_time_now_ms(void) {\n\
+             #ifdef _WIN32\n\
+                 FILETIME ft;\n\
+                 GetSystemTimeAsFileTime(&ft);\n\
+                 uint64_t t = (((uint64_t)ft.dwHighDateTime) << 32) | (uint64_t)ft.dwLowDateTime;\n\
+                 return (int64_t)((t - 116444736000000000ULL) / 10000ULL);\n\
+             #else\n\
+                 struct timespec ts;\n\
+                 clock_gettime(CLOCK_REALTIME, &ts);\n\
+                 return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);\n\
+             #endif\n\
+             }\n\
+             static inline void swan_std_time_sleep_ms(int64_t ms) {\n\
+                 if (ms <= 0) return;\n\
+             #ifdef _WIN32\n\
+                 Sleep((DWORD)ms);\n\
+             #else\n\
+                 usleep((useconds_t)(ms * 1000LL));\n\
+             #endif\n\
+             }\n\
+             typedef struct { int64_t (*fn)(void*); void* env; int64_t result;\n\
+             #ifdef _WIN32\n\
+                 HANDLE thread;\n\
+             #else\n\
+                 pthread_t thread;\n\
+             #endif\n\
+             } swan_task_t;\n\
+             #ifdef _WIN32\n\
+             static DWORD WINAPI swan_task_entry(LPVOID arg) { swan_task_t* t = (swan_task_t*)arg; t->result = t->fn(t->env); return 0; }\n\
+             #else\n\
+             static void* swan_task_entry(void* arg) { swan_task_t* t = (swan_task_t*)arg; t->result = t->fn(t->env); return NULL; }\n\
+             #endif\n\
+             static inline int64_t swan_std_sync_spawn(int64_t (*fn)(void*), void* env) {\n\
+                 swan_task_t* t = (swan_task_t*)malloc(sizeof(swan_task_t));\n\
+                 t->fn = fn; t->env = env; t->result = 0;\n\
+             #ifdef _WIN32\n\
+                 t->thread = CreateThread(NULL, 0, swan_task_entry, t, 0, NULL);\n\
+             #else\n\
+                 pthread_create(&t->thread, NULL, swan_task_entry, t);\n\
+             #endif\n\
+                 return (int64_t)(intptr_t)t;\n\
+             }\n\
+             static inline int64_t swan_std_sync_join(int64_t handle) {\n\
+                 swan_task_t* t = (swan_task_t*)(intptr_t)handle;\n\
+             #ifdef _WIN32\n\
+                 WaitForSingleObject(t->thread, INFINITE);\n\
+                 CloseHandle(t->thread);\n\
+             #else\n\
+                 pthread_join(t->thread, NULL);\n\
+             #endif\n\
+                 int64_t res = t->result; free(t); return res;\n\
+             }\n\n\
              typedef struct { char _u; } swan_unit_t;\n\
              static const swan_unit_t SWAN_UNIT = {0};\n\
              typedef struct { int64_t start; int64_t end; bool inclusive; } swan_range_t;\n\n\
@@ -631,6 +693,7 @@ impl<'a> CGen<'a> {
                         self.fn_asts.insert(self.resolution.node_to_def[&m.id], m);
                     }
                 }
+                Item::Trait(_) => {}
                 Item::Import(imp) => {
                     for sub in &imp.items {
                         match sub {
@@ -829,14 +892,68 @@ impl<'a> CGen<'a> {
         out: &mut String,
         depth: usize,
     ) -> Result<Option<String>, String> {
+        let mut drop_vars: Vec<(DefId, DefId)> = Vec::new();
         for stmt in &block.stmts {
             self.emit_stmt(stmt, out, depth)?;
+            if let Stmt::VarDecl { id, .. } = stmt {
+                let var_def = self.resolution.node_to_def[id];
+                let ty = self.tc.def_types[&var_def];
+                if let Type::Struct(sdef) | Type::Applied { base: sdef, .. } =
+                    self.effective_type(ty)
+                    && let Some(&drop_def) = self.resolution.drop_impls.get(&sdef)
+                {
+                    drop_vars.push((var_def, drop_def));
+                }
+            }
         }
+        let ind = Self::indent_str(depth);
         if let Some(tail) = &block.tail {
             let val = self.emit_expr(tail, out, depth)?;
+            if !drop_vars.is_empty() {
+                let rty = self.tc.node_types[&tail.id];
+                let resolved_rty = self.resolve_ty_id(rty);
+                if resolved_rty != self.tc.types.unit && resolved_rty != self.tc.types.never {
+                    let cty = self.c_type(rty);
+                    let tmp = self.next_tmp();
+                    let _ = writeln!(out, "{}{} {} = {};", ind, cty, tmp, val);
+                    self.emit_drops(&drop_vars, out, depth);
+                    return Ok(Some(tmp));
+                }
+            }
+            self.emit_drops(&drop_vars, out, depth);
             Ok(Some(val))
         } else {
+            self.emit_drops(&drop_vars, out, depth);
             Ok(None)
+        }
+    }
+
+    fn emit_drops(&self, drop_vars: &[(DefId, DefId)], out: &mut String, depth: usize) {
+        let ind = Self::indent_str(depth);
+        for &(var_def, drop_def) in drop_vars.iter().rev() {
+            let is_mut = self
+                .resolution
+                .fn_param_modes
+                .get(&drop_def)
+                .and_then(|m| m.first())
+                .is_some_and(|m| *m == ParamMode::Mut);
+            if is_mut {
+                let _ = writeln!(
+                    out,
+                    "{}{}(&{});",
+                    ind,
+                    self.fn_c_name(drop_def),
+                    self.var_c_name(var_def)
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "{}{}({});",
+                    ind,
+                    self.fn_c_name(drop_def),
+                    self.var_c_name(var_def)
+                );
+            }
         }
     }
 
@@ -1759,6 +1876,18 @@ impl<'a> CGen<'a> {
             ("io", "read_line") => Ok("swan_std_io_read_line()".to_owned()),
             ("io", "eprint") => Ok(format!("swan_std_io_eprint({})", c_args[0])),
             ("io", "write") => Ok(format!("swan_std_io_write({})", c_args[0])),
+            ("time", "now_ms") => Ok("swan_std_time_now_ms()".to_owned()),
+            ("time", "sleep_ms") => {
+                let _ = writeln!(out, "{}swan_std_time_sleep_ms({});", ind, c_args[0]);
+                Ok("SWAN_UNIT".to_owned())
+            }
+            ("sync", "spawn") => {
+                let tmp = self.next_tmp();
+                let fnptr_c = self.c_type(self.tc.node_types[&args[0].id]);
+                let _ = writeln!(out, "{}{} {} = {};", ind, fnptr_c, tmp, c_args[0]);
+                Ok(format!("swan_std_sync_spawn({}.fn, {}.env)", tmp, tmp))
+            }
+            ("sync", "join") => Ok(format!("swan_std_sync_join({})", c_args[0])),
             ("fs", "exists") => Ok(format!("swan_std_fs_exists({})", c_args[0])),
             ("fs", "read_file") => {
                 let res_ty = self.tc.node_types[&call_expr.id];

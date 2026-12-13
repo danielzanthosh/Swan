@@ -241,7 +241,12 @@ impl<'a> Formatter<'a> {
             }
             Item::Impl(imp) => {
                 self.out.push_str("impl ");
+                if let Some(tn) = imp.trait_name {
+                    self.push_sym(tn);
+                    self.out.push_str(" for ");
+                }
                 self.push_sym(imp.target);
+                self.format_generic_params(&imp.generic_params);
                 self.out.push_str(" {\n");
                 self.indent += 1;
                 for (i, m) in imp.methods.iter().enumerate() {
@@ -251,6 +256,50 @@ impl<'a> Formatter<'a> {
                     self.emit_comments_before(m.span.start);
                     self.push_indent();
                     self.format_fn(m);
+                    self.out.push('\n');
+                }
+                self.indent -= 1;
+                self.out.push('}');
+            }
+            Item::Trait(t) => {
+                if t.is_pub {
+                    self.out.push_str("pub ");
+                }
+                self.out.push_str("trait ");
+                self.push_sym(t.name);
+                self.out.push_str(" {\n");
+                self.indent += 1;
+                for m in &t.methods {
+                    self.push_indent();
+                    self.push_sym(m.name);
+                    self.out.push('(');
+                    for (i, p) in m.params.iter().enumerate() {
+                        if i > 0 {
+                            self.out.push_str(", ");
+                        }
+                        if p.is_self {
+                            if p.mode == ParamMode::Mut {
+                                self.out.push_str("mut ");
+                            }
+                            self.out.push_str("self");
+                        } else {
+                            if p.mode == ParamMode::Mut {
+                                self.out.push_str("mut ");
+                            } else if p.mode == ParamMode::Own {
+                                self.out.push_str("own ");
+                            }
+                            self.push_sym(p.name);
+                            if let Some(ty) = &p.ty {
+                                self.out.push_str(": ");
+                                self.format_type_expr(ty);
+                            }
+                        }
+                    }
+                    self.out.push(')');
+                    if let Some(ret) = &m.ret_type {
+                        self.out.push_str(" -> ");
+                        self.format_type_expr(ret);
+                    }
                     self.out.push('\n');
                 }
                 self.indent -= 1;
@@ -745,6 +794,7 @@ fn item_span(item: &Item) -> Span {
         Item::Struct(s) => s.span,
         Item::Enum(e) => e.span,
         Item::Impl(i) => i.span,
+        Item::Trait(t) => t.span,
         Item::Import(i) => i.span,
     }
 }

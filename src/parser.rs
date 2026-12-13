@@ -150,6 +150,7 @@ impl<'a> Parser<'a> {
                 TokenKind::Import => self.parse_import_decl().map(Item::Import),
                 TokenKind::Struct => self.parse_struct_decl(is_pub).map(Item::Struct),
                 TokenKind::Enum => self.parse_enum_decl(is_pub).map(Item::Enum),
+                TokenKind::Trait => self.parse_trait_decl(is_pub).map(Item::Trait),
                 TokenKind::Impl => self.parse_impl_block().map(Item::Impl),
                 _ => self.parse_fn_decl(false, is_pub).map(Item::Function),
             };
@@ -317,9 +318,55 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn parse_trait_decl(&mut self, is_pub: bool) -> Option<TraitDecl> {
+        let start = self.bump().span; // trait
+        let (name, name_span) = self.expect_ident("expected trait name")?;
+        self.expect(&TokenKind::LBrace, "expected `{` after trait name")?;
+        let mut methods = Vec::new();
+        self.skip_seps();
+        while !matches!(self.peek_kind(), TokenKind::RBrace | TokenKind::Eof) {
+            let (mname, mspan) = self.expect_ident("expected method name in trait")?;
+            self.expect(&TokenKind::LParen, "expected `(` after trait method name")?;
+            let params = self.parse_param_list(true)?;
+            let ret_type = if *self.peek_kind() == TokenKind::Arrow {
+                self.bump();
+                Some(self.parse_type_expr()?)
+            } else {
+                None
+            };
+            let end_span = ret_type.as_ref().map(|t| t.span()).unwrap_or(mspan);
+            methods.push(TraitMethodSig {
+                id: self.alloc_id(),
+                name: mname,
+                name_span: mspan,
+                params,
+                ret_type,
+                span: mspan.merge(end_span),
+            });
+            self.skip_seps();
+        }
+        let rbrace = self.expect(&TokenKind::RBrace, "expected `}` to close trait")?;
+        Some(TraitDecl {
+            id: self.alloc_id(),
+            is_pub,
+            name,
+            name_span,
+            methods,
+            span: start.merge(rbrace.span),
+        })
+    }
+
     fn parse_impl_block(&mut self) -> Option<ImplBlock> {
         let start = self.bump().span; // impl
-        let (target, target_span) = self.expect_ident("expected type name after `impl`")?;
+        let (first_name, first_span) = self.expect_ident("expected type name after `impl`")?;
+        let (trait_name, trait_span, target, target_span) = if *self.peek_kind() == TokenKind::For {
+            self.bump(); // for
+            let (t, ts) = self.expect_ident("expected target type name after `for`")?;
+            (Some(first_name), Some(first_span), t, ts)
+        } else {
+            (None, None, first_name, first_span)
+        };
+        let generic_params = self.parse_generic_params()?;
         self.expect(&TokenKind::LBrace, "expected `{` after impl target")?;
         let mut methods = Vec::new();
         self.skip_seps();
@@ -340,8 +387,11 @@ impl<'a> Parser<'a> {
         let rbrace = self.expect(&TokenKind::RBrace, "expected `}` to close impl block")?;
         Some(ImplBlock {
             id: self.alloc_id(),
+            trait_name,
+            trait_span,
             target,
             target_span,
+            generic_params,
             methods,
             span: start.merge(rbrace.span),
         })
@@ -351,7 +401,31 @@ impl<'a> Parser<'a> {
         let (name, name_span) = self.expect_ident("expected function name")?;
         let generic_params = self.parse_generic_params()?;
         self.expect(&TokenKind::LParen, "expected `(` after function name")?;
+        let params = self.parse_param_list(in_impl)?;
 
+        let return_type = if *self.peek_kind() == TokenKind::Arrow {
+            self.bump();
+            Some(self.parse_type_expr()?)
+        } else {
+            None
+        };
+
+        let body = self.parse_block()?;
+        let span = name_span.merge(body.span);
+        Some(FnDecl {
+            id: self.alloc_id(),
+            is_pub,
+            name,
+            name_span,
+            generic_params,
+            params,
+            return_type,
+            body,
+            span,
+        })
+    }
+
+    fn parse_param_list(&mut self, in_impl: bool) -> Option<Vec<Param>> {
         let mut params = Vec::new();
         if *self.peek_kind() != TokenKind::RParen {
             loop {
@@ -415,27 +489,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(&TokenKind::RParen, "expected `)` after parameter list")?;
-
-        let return_type = if *self.peek_kind() == TokenKind::Arrow {
-            self.bump();
-            Some(self.parse_type_expr()?)
-        } else {
-            None
-        };
-
-        let body = self.parse_block()?;
-        let span = name_span.merge(body.span);
-        Some(FnDecl {
-            id: self.alloc_id(),
-            is_pub,
-            name,
-            name_span,
-            generic_params,
-            params,
-            return_type,
-            body,
-            span,
-        })
+        Some(params)
     }
 
     fn parse_type_expr(&mut self) -> Option<TypeExpr> {

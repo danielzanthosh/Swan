@@ -23,7 +23,28 @@ pub enum Item {
     Struct(StructDecl),
     Enum(EnumDecl),
     Impl(ImplBlock),
+    Trait(TraitDecl),
     Import(ImportDecl),
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitDecl {
+    pub id: NodeId,
+    pub is_pub: bool,
+    pub name: Symbol,
+    pub name_span: Span,
+    pub methods: Vec<TraitMethodSig>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitMethodSig {
+    pub id: NodeId,
+    pub name: Symbol,
+    pub name_span: Span,
+    pub params: Vec<Param>,
+    pub ret_type: Option<TypeExpr>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -85,8 +106,11 @@ pub struct VariantField {
 #[derive(Debug, Clone)]
 pub struct ImplBlock {
     pub id: NodeId,
+    pub trait_name: Option<Symbol>,
+    pub trait_span: Option<Span>,
     pub target: Symbol,
     pub target_span: Span,
+    pub generic_params: Vec<Symbol>,
     pub methods: Vec<FnDecl>,
     pub span: Span,
 }

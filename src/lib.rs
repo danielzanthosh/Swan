@@ -1,4 +1,5 @@
 pub mod ast;
+pub mod codegen;
 pub mod diagnostics;
 pub mod driver;
 pub mod fmt;

@@ -41,7 +41,7 @@ pub fn run_file(path: &Path, output: &mut dyn Write) -> Result<(), String> {
     )
 }
 
-fn load_imports(
+pub(crate) fn load_imports(
     program: &mut Program,
     base_dir: &Path,
     sources: &mut SourceMap,

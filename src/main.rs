@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use swan::ast::Item;
+use swan::codegen::compile_file_to_executable;
 use swan::diagnostics::DiagnosticBag;
 use swan::driver::{check_file, run_file, run_test_file};
 use swan::fmt::format_source;
@@ -235,36 +236,25 @@ fn main() {
                 }
             };
             let entry = root.join(&manifest.entry);
-            if let Err(e) = check_file(&entry) {
-                eprint!("{}", e);
-                process::exit(1);
-            }
             let profile = if release { "release" } else { "debug" };
             let out_dir = root.join("build").join(profile);
-            if let Err(e) = fs::create_dir_all(&out_dir) {
-                eprintln!("error: failed to create `{}`: {}", out_dir.display(), e);
-                process::exit(1);
-            }
-            let abs_entry = entry.canonicalize().unwrap_or(entry);
             let out_bin = if cfg!(windows) {
-                out_dir.join(format!("{}.cmd", manifest.name))
+                out_dir.join(format!("{}.exe", manifest.name))
             } else {
                 out_dir.join(&manifest.name)
             };
-            let script = if cfg!(windows) {
-                format!("@echo off\r\nswan run \"{}\" %*\r\n", abs_entry.display())
-            } else {
-                format!(
-                    "#!/usr/bin/env sh\nexec swan run \"{}\" \"$@\"\n",
-                    abs_entry.display()
-                )
-            };
-            if let Err(e) = fs::write(&out_bin, script) {
-                eprintln!("error: failed to write `{}`: {}", out_bin.display(), e);
+            println!(
+                "   Compiling {} v{} ({})",
+                manifest.name,
+                manifest.version,
+                root.display()
+            );
+            if let Err(e) = compile_file_to_executable(&entry, &out_bin, release) {
+                eprint!("{}", e);
                 process::exit(1);
             }
             println!(
-                "    Finished `{}` profile [interpreter-backed] -> {}",
+                "    Finished `{}` profile [native] -> {}",
                 profile,
                 out_bin.display()
             );

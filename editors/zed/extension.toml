@@ -8,7 +8,7 @@ repository = "https://github.com/danielzanthosh/Swan"
 
 [grammars.swan]
 repository = "https://github.com/danielzanthosh/Swan"
-rev = "b93e3de028ddcda8eb5a34b26e34d49bc0db42df"
+rev = "8c7f8de7ffafdb4a6498d3fb20603afce341297b"
 path = "editors/zed/grammar-src"
 
 [language_servers.swan-lsp]

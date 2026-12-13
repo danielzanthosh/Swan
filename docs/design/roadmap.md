@@ -50,7 +50,9 @@
 ## 3. Upcoming Milestones
 
 - **Phase 5 (`0.2.0`) — Full Borrow Checker & `Drop`** (`[Specified]`): Active borrow tracking, aliasing-XOR-mutability, lifetime elision/inference, and deterministic `Drop` insertion in MIR.
-- **Phase 6 (`0.3.0`) — Native Compilation via LLVM** (`[Proposed]`): MIR-to-LLVM IR lowering, native object generation, linking, and semantic-equivalence testing against the interpreter.
+- **Phase 6 (`0.3.0`) — Native Compilation**:
+  - `[Implemented]` (`src/codegen.rs`): Native C11 code generation compiled via system `gcc`/`clang`/`cc` into standalone executables (`swan build`, `swanc`), with semantic-equivalence tests against the interpreter. *(Closures and generic function monomorphization use `swan run` interpreter until Phase 6.2.)*
+  - `[Proposed]` (Phase 6.2): Direct MIR-to-LLVM IR lowering and DWARF/PDB debug info.
 
 ---
 

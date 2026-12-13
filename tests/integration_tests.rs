@@ -453,7 +453,20 @@ fn tests_swanc_and_swan_cargo_like_commands() {
         .status()
         .expect("swan build --release");
     assert!(build_st.success());
-    assert!(proj_dir.join("build").join("release").exists());
+    let built_exe = if cfg!(windows) {
+        proj_dir.join("build").join("release").join("init_proj.exe")
+    } else {
+        proj_dir.join("build").join("release").join("init_proj")
+    };
+    assert!(built_exe.is_file(), "native executable must be produced");
+    let native_out = std::process::Command::new(&built_exe)
+        .output()
+        .expect("run built native binary");
+    assert!(native_out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&native_out.stdout).trim(),
+        "Hello from init_proj!"
+    );
 
     let doc_st = std::process::Command::new(swan_exe)
         .arg("doc")
@@ -517,4 +530,49 @@ main() {
     let err =
         check_source("mut_err.swan", bad_src).expect_err("immutable arg to mut param must fail");
     assert!(err.contains("E0384"));
+}
+
+#[test]
+fn native_executables_match_interpreter_output() {
+    let dir = std::env::temp_dir().join("swan_native_equiv_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    for (name, path) in [
+        ("factorial", "examples/factorial.swan"),
+        ("structs_enums", "examples/structs_enums.swan"),
+        (
+            "collections_and_errors",
+            "examples/collections_and_errors.swan",
+        ),
+    ] {
+        let entry = std::path::Path::new(path);
+        let mut interp_buf = Vec::new();
+        swan::driver::run_file(entry, &mut interp_buf).expect("interpreter runs example");
+        let interp_out = String::from_utf8(interp_buf).unwrap();
+
+        let exe_path = if cfg!(windows) {
+            dir.join(format!("{}.exe", name))
+        } else {
+            dir.join(name)
+        };
+        swan::codegen::compile_file_to_executable(entry, &exe_path, true)
+            .expect("native compile succeeds");
+        assert!(exe_path.is_file());
+
+        let native_res = std::process::Command::new(&exe_path)
+            .output()
+            .expect("native exe executes");
+        assert!(native_res.status.success());
+        let native_out = String::from_utf8(native_res.stdout)
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert_eq!(
+            native_out, interp_out,
+            "native output must match interpreter for {}",
+            name
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -4,6 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process;
 
+use swan::codegen::compile_file_to_executable;
 use swan::diagnostics::DiagnosticBag;
 use swan::driver::{check_file, run_file};
 use swan::lexer::lex;
@@ -145,7 +146,7 @@ fn main() {
     };
 
     if emit_list.is_empty() {
-        emit_list.push("check".to_owned());
+        emit_list.push("bin".to_owned());
     }
 
     if verbose {
@@ -174,46 +175,35 @@ fn main() {
                     process::exit(1);
                 }
             }
+            "bin" => {
+                let stem = input_path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("swan_out");
+                let target_path = if let Some(ref f) = out_file {
+                    f.clone()
+                } else {
+                    let dir = out_dir.clone().unwrap_or_else(|| PathBuf::from("."));
+                    if cfg!(windows) {
+                        dir.join(format!("{}.exe", stem))
+                    } else {
+                        dir.join(stem)
+                    }
+                };
+                if let Err(e) =
+                    compile_file_to_executable(&input_path, &target_path, _opt_level >= 2)
+                {
+                    eprint!("{}", e);
+                    process::exit(1);
+                }
+                if verbose {
+                    eprintln!("swanc: wrote native binary `{}`", target_path.display());
+                }
+            }
             other => {
                 eprintln!("error: unknown emit type `{}`", other);
                 process::exit(2);
             }
-        }
-    }
-
-    if out_file.is_some() || out_dir.is_some() {
-        let stem = input_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("swan_out");
-        let target_path = if let Some(f) = out_file {
-            f
-        } else {
-            let dir = out_dir.unwrap();
-            let _ = fs::create_dir_all(&dir);
-            if cfg!(windows) {
-                dir.join(format!("{}.cmd", stem))
-            } else {
-                dir.join(stem)
-            }
-        };
-        let abs = input_path
-            .canonicalize()
-            .unwrap_or_else(|_| input_path.clone());
-        let script = if cfg!(windows) {
-            format!("@echo off\r\nswan run \"{}\" %*\r\n", abs.display())
-        } else {
-            format!(
-                "#!/usr/bin/env sh\nexec swan run \"{}\" \"$@\"\n",
-                abs.display()
-            )
-        };
-        if let Err(e) = fs::write(&target_path, script) {
-            eprintln!("error: failed to write `{}`: {}", target_path.display(), e);
-            process::exit(1);
-        }
-        if verbose {
-            eprintln!("swanc: wrote launcher `{}`", target_path.display());
         }
     }
 }

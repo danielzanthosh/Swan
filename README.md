@@ -3,7 +3,7 @@
 > **Write at the level you think. Control at the level you need.**
 
 **Version:** `0.1.0` (Pre-Alpha)  
-**Execution Model:** Currently executed via a **tree-walking interpreter** after static type checking and MIR ownership/move analysis. Native compilation via LLVM is planned for Phase 6 and is not yet implemented.
+**Execution Model:** Supports both a **tree-walking interpreter** (`swan run`) and **native executable compilation** (`swan build` / `swanc`, emitting C11 compiled via system `gcc`/`clang`/`cc` to standalone `.exe`/ELF binaries). Future LLVM IR optimization is planned for Phase 6.2.
 
 ---
 

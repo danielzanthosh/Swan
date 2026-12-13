@@ -284,6 +284,42 @@ pub fn create_new_project(name: &str, parent_dir: &Path) -> Result<PathBuf, Stri
     Ok(root)
 }
 
+pub fn init_existing_project(dir: &Path, custom_name: Option<&str>) -> Result<(), String> {
+    let manifest_path = dir.join("swan.toml");
+    if manifest_path.exists() {
+        return Err(format!(
+            "error: `swan.toml` already exists in `{}`\n",
+            dir.display()
+        ));
+    }
+    let dir_name = dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("swan_app");
+    let name = custom_name.unwrap_or(dir_name);
+    if !is_valid_project_name(name) {
+        return Err(format!(
+            "error: invalid project name `{}` (use letters, digits, `_`, or `-`)\n",
+            name
+        ));
+    }
+    fs::create_dir_all(dir.join("src"))
+        .map_err(|e| format!("error: failed to create src/: {}\n", e))?;
+    let manifest = format!(
+        "name = \"{}\"\nversion = \"0.1.0\"\nentry = \"src/main.swan\"\n",
+        name
+    );
+    fs::write(manifest_path, manifest)
+        .map_err(|e| format!("error: failed to write swan.toml: {}\n", e))?;
+    let main_path = dir.join("src").join("main.swan");
+    if !main_path.exists() {
+        let main_swan = format!("main() {{\n    print(\"Hello from {}!\")\n}}\n", name);
+        fs::write(main_path, main_swan)
+            .map_err(|e| format!("error: failed to write src/main.swan: {}\n", e))?;
+    }
+    Ok(())
+}
+
 pub fn collect_test_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     collect_recursive(&root.join("tests"), &mut files);

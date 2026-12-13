@@ -408,3 +408,81 @@ fn test_runner_reports_invalid_signatures_and_isolates_failures() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn tests_swanc_and_swan_cargo_like_commands() {
+    let dir = std::env::temp_dir().join("swan_cli_commands_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let swan_exe = env!("CARGO_BIN_EXE_swan");
+    let swanc_exe = env!("CARGO_BIN_EXE_swanc");
+
+    // 1. Test swanc --version and --emit run
+    let ver = std::process::Command::new(swanc_exe)
+        .arg("--version")
+        .output()
+        .expect("swanc --version");
+    assert!(ver.status.success());
+    assert!(String::from_utf8_lossy(&ver.stdout).contains("swanc 0.1.0"));
+
+    let sample = dir.join("sample.swan");
+    std::fs::write(&sample, "main() {\n    print(42)\n}\n").unwrap();
+    let run_out = std::process::Command::new(swanc_exe)
+        .args(["--emit", "run", sample.to_str().unwrap()])
+        .output()
+        .expect("swanc --emit run");
+    assert!(run_out.status.success());
+    assert_eq!(String::from_utf8_lossy(&run_out.stdout).trim(), "42");
+
+    // 2. Test swan init, build, doc, fmt --check, clean
+    let proj_dir = dir.join("init_proj");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+
+    let init_st = std::process::Command::new(swan_exe)
+        .arg("init")
+        .current_dir(&proj_dir)
+        .status()
+        .expect("swan init");
+    assert!(init_st.success());
+    assert!(proj_dir.join("swan.toml").is_file());
+
+    let build_st = std::process::Command::new(swan_exe)
+        .args(["build", "--release"])
+        .current_dir(&proj_dir)
+        .status()
+        .expect("swan build --release");
+    assert!(build_st.success());
+    assert!(proj_dir.join("build").join("release").exists());
+
+    let doc_st = std::process::Command::new(swan_exe)
+        .arg("doc")
+        .current_dir(&proj_dir)
+        .status()
+        .expect("swan doc");
+    assert!(doc_st.success());
+    assert!(
+        proj_dir
+            .join("build")
+            .join("doc")
+            .join("index.md")
+            .is_file()
+    );
+
+    let fmt_st = std::process::Command::new(swan_exe)
+        .args(["fmt", "--check"])
+        .current_dir(&proj_dir)
+        .status()
+        .expect("swan fmt --check");
+    assert!(fmt_st.success());
+
+    let clean_st = std::process::Command::new(swan_exe)
+        .arg("clean")
+        .current_dir(&proj_dir)
+        .status()
+        .expect("swan clean");
+    assert!(clean_st.success());
+    assert!(!proj_dir.join("build").exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

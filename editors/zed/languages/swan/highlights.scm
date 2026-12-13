@@ -4,13 +4,19 @@
 (block_comment) @comment
 
 (string_literal) @string
+(escape_sequence) @string.escape
 (char_literal) @string
 (integer_literal) @number
 (float_literal) @number
 (boolean_literal) @boolean
 
+(interpolation
+  "\\(" @punctuation.special
+  ")" @punctuation.special)
+
 [
   "mut"
+  "own"
   "if"
   "else"
   "match"
@@ -23,12 +29,13 @@
   "continue"
   "struct"
   "enum"
-  "trait"
   "impl"
   "pub"
   "import"
   "as"
 ] @keyword
+
+"self" @variable.special
 
 [
   ":="
@@ -41,6 +48,8 @@
   "->"
   "=>"
   "|>"
+  ".."
+  "..="
   "+"
   "-"
   "*"
@@ -58,8 +67,28 @@
   "?"
 ] @operator
 
+[
+  "("
+  ")"
+  "{"
+  "}"
+  "["
+  "]"
+] @punctuation.bracket
+
+[
+  ","
+  ":"
+  "."
+  ";"
+] @punctuation.delimiter
+
 (type_identifier) @type
 (function_declaration name: (identifier) @function)
 (call_expression function: (identifier) @function)
+(call_expression function: (field_expression (identifier) @function .))
 (field_declaration name: (identifier) @property)
+(field_expression (identifier) @property)
+(variant_declaration name: (type_identifier) @constant)
+(parameter (identifier) @variable.parameter)
 (identifier) @variable

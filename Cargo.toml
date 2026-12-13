@@ -2,6 +2,14 @@
 name = "swan"
 version = "0.1.0"
 edition = "2024"
-description = "The Swan Programming Language compiler and interpreter"
+description = "The Swan Programming Language compiler, toolchain, and interpreter"
+
+[[bin]]
+name = "swan"
+path = "src/main.rs"
+
+[[bin]]
+name = "swanc"
+path = "src/bin/swanc.rs"
 
 [dependencies]

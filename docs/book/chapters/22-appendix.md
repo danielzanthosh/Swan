@@ -6,7 +6,7 @@
 
 ## B — Standard Library Modules
 
-- `std.io`: `read_line`, `read_int`, `read_float`, `write`, `eprint`
+- `std.io`: `read_line`, `read_int`, `read_float`, `input`, `input_int`, `input_float`, `write`, `eprint`
 - `std.math`: `abs`, `abs_f`, `min`, `max`, `clamp`, `pow`, `sqrt`, `floor`, `ceil`, `sin`, `cos`, `log`, `pi`, `e`, `rand_int`
 - `std.strings`: `trim`, `to_upper`, `to_lower`, `contains`, `starts_with`, `ends_with`, `replace`, `split`, `join`
 - `std.collections`: `map_new`, `map_set`, `map_get`, `map_has`, `map_remove`, `map_len`, `map_keys`

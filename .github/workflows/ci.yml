@@ -8,7 +8,11 @@ on:
 
 jobs:
   check-and-test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -20,9 +24,10 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Run unit and integration tests
         run: cargo test
-      - name: Verify Swan CLI on examples
+      - name: Verify Swan CLI on examples and swan-book
         run: |
           cargo run -- check examples/factorial.swan
           cargo run -- run examples/factorial.swan
           cargo run -- run examples/structs_enums.swan
           cargo run -- run examples/collections_and_errors.swan
+          cargo run -- run tools/swan-book/src/main.swan

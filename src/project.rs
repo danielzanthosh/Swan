@@ -3,10 +3,23 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencySpec {
+    pub name: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwanManifest {
     pub name: String,
     pub version: String,
     pub entry: String,
+    pub dependencies: Vec<DependencySpec>,
+}
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum ManifestSection {
+    Package,
+    Dependencies,
 }
 
 impl SwanManifest {
@@ -14,8 +27,10 @@ impl SwanManifest {
         let mut name: Option<String> = None;
         let mut version: Option<String> = None;
         let mut entry: Option<String> = None;
+        let mut dependencies = Vec::new();
         let mut seen_keys = HashSet::new();
-        let mut in_package_table = true;
+        let mut seen_deps = HashSet::new();
+        let mut section = ManifestSection::Package;
 
         for (idx, raw) in content.lines().enumerate() {
             let line_num = idx + 1;
@@ -31,20 +46,17 @@ impl SwanManifest {
                     ));
                 }
                 let table = line[1..line.len() - 1].trim();
-                if table == "package" {
-                    in_package_table = true;
-                    continue;
+                match table {
+                    "package" => section = ManifestSection::Package,
+                    "dependencies" => section = ManifestSection::Dependencies,
+                    _ => {
+                        return Err(format!(
+                            "error: unsupported table `[{}]` in swan.toml at line {}\n",
+                            table, line_num
+                        ));
+                    }
                 }
-                return Err(format!(
-                    "error: unsupported table `[{}]` in swan.toml at line {}\n",
-                    table, line_num
-                ));
-            }
-            if !in_package_table {
-                return Err(format!(
-                    "error: unexpected key outside [package] at line {}\n",
-                    line_num
-                ));
+                continue;
             }
 
             let Some((k, v)) = line.split_once('=') else {
@@ -54,29 +66,55 @@ impl SwanManifest {
                 ));
             };
             let key = k.trim();
-            if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            if key.is_empty()
+                || !key
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
                 return Err(format!(
                     "error: invalid key `{}` in swan.toml at line {}\n",
                     key, line_num
                 ));
             }
-            if !seen_keys.insert(key.to_owned()) {
-                return Err(format!(
-                    "error: duplicate key `{}` in swan.toml at line {}\n",
-                    key, line_num
-                ));
-            }
 
-            let val = parse_toml_string(v.trim(), line_num)?;
-            match key {
-                "name" => name = Some(val),
-                "version" => version = Some(val),
-                "entry" => entry = Some(val),
-                other => {
-                    return Err(format!(
-                        "error: unknown field `{}` in swan.toml at line {}\n",
-                        other, line_num
-                    ));
+            match section {
+                ManifestSection::Package => {
+                    if !seen_keys.insert(key.to_owned()) {
+                        return Err(format!(
+                            "error: duplicate key `{}` in swan.toml at line {}\n",
+                            key, line_num
+                        ));
+                    }
+                    let val = parse_toml_string(v.trim(), line_num)?;
+                    match key {
+                        "name" => name = Some(val),
+                        "version" => version = Some(val),
+                        "entry" => entry = Some(val),
+                        other => {
+                            return Err(format!(
+                                "error: unknown field `{}` in swan.toml at line {}\n",
+                                other, line_num
+                            ));
+                        }
+                    }
+                }
+                ManifestSection::Dependencies => {
+                    if !seen_deps.insert(key.to_owned()) {
+                        return Err(format!(
+                            "error: duplicate dependency `{}` in swan.toml at line {}\n",
+                            key, line_num
+                        ));
+                    }
+                    let raw_v = v.trim();
+                    let source = if raw_v.starts_with('{') && raw_v.ends_with('}') {
+                        raw_v.to_owned()
+                    } else {
+                        parse_toml_string(raw_v, line_num)?
+                    };
+                    dependencies.push(DependencySpec {
+                        name: key.to_owned(),
+                        source,
+                    });
                 }
             }
         }
@@ -107,7 +145,26 @@ impl SwanManifest {
             name,
             version,
             entry,
+            dependencies,
         })
+    }
+
+    pub fn render(&self) -> String {
+        let mut out = format!(
+            "[package]\nname = \"{}\"\nversion = \"{}\"\nentry = \"{}\"\n",
+            self.name, self.version, self.entry
+        );
+        if !self.dependencies.is_empty() {
+            out.push_str("\n[dependencies]\n");
+            for dep in &self.dependencies {
+                if dep.source.starts_with('{') {
+                    out.push_str(&format!("{} = {}\n", dep.name, dep.source));
+                } else {
+                    out.push_str(&format!("{} = \"{}\"\n", dep.name, dep.source));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -237,6 +294,60 @@ pub fn load_manifest(root: &Path) -> Result<SwanManifest, String> {
     let content = fs::read_to_string(&path)
         .map_err(|e| format!("error: failed to read `{}`: {}\n", path.display(), e))?;
     SwanManifest::parse(&content)
+}
+
+pub fn write_lockfile(root: &Path, manifest: &SwanManifest) -> Result<(), String> {
+    let mut lock = format!(
+        "# Auto-generated by swan\nversion = 1\n\n[[package]]\nname = \"{}\"\nversion = \"{}\"\n",
+        manifest.name, manifest.version
+    );
+    for dep in &manifest.dependencies {
+        lock.push_str(&format!(
+            "\n[[package]]\nname = \"{}\"\nsource = \"{}\"\n",
+            dep.name,
+            dep.source.replace('"', "\\\"")
+        ));
+    }
+    fs::write(root.join("swan.lock"), lock)
+        .map_err(|e| format!("error: failed to write swan.lock: {}\n", e))
+}
+
+pub fn add_dependency(root: &Path, name: &str, source: &str) -> Result<SwanManifest, String> {
+    if !is_valid_project_name(name) {
+        return Err(format!(
+            "error: invalid package name `{}` (use letters, digits, `_`, or `-`)\n",
+            name
+        ));
+    }
+    let mut manifest = load_manifest(root)?;
+    if let Some(existing) = manifest.dependencies.iter_mut().find(|d| d.name == name) {
+        existing.source = source.to_owned();
+    } else {
+        manifest.dependencies.push(DependencySpec {
+            name: name.to_owned(),
+            source: source.to_owned(),
+        });
+    }
+    fs::write(root.join("swan.toml"), manifest.render())
+        .map_err(|e| format!("error: failed to write swan.toml: {}\n", e))?;
+    write_lockfile(root, &manifest)?;
+    Ok(manifest)
+}
+
+pub fn remove_dependency(root: &Path, name: &str) -> Result<SwanManifest, String> {
+    let mut manifest = load_manifest(root)?;
+    let before = manifest.dependencies.len();
+    manifest.dependencies.retain(|d| d.name != name);
+    if manifest.dependencies.len() == before {
+        return Err(format!(
+            "error: dependency `{}` not found in swan.toml\n",
+            name
+        ));
+    }
+    fs::write(root.join("swan.toml"), manifest.render())
+        .map_err(|e| format!("error: failed to write swan.toml: {}\n", e))?;
+    write_lockfile(root, &manifest)?;
+    Ok(manifest)
 }
 
 pub fn create_new_project(name: &str, parent_dir: &Path) -> Result<PathBuf, String> {

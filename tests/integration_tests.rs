@@ -1084,3 +1084,232 @@ main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn trait_bounds_enforced_and_monomorphized_in_native_and_interp() {
+    let dir = std::env::temp_dir().join("swan_trait_bounds_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let swan_src = dir.join("main.swan");
+    std::fs::write(
+        &swan_src,
+        r#"
+trait Show {
+    show(self) -> String
+}
+
+struct Item {
+    name: String,
+}
+
+impl Show for Item {
+    show(self) -> String {
+        "item:\(self.name)"
+    }
+}
+
+print_shown<T: Show>(x: T) {
+    print(x.show())
+}
+
+main() {
+    it := Item { name: "bolt" }
+    print_shown(it)
+}
+"#,
+    )
+    .unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interpreter runs trait bounds");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("tb_test.exe")
+    } else {
+        dir.join("tb_test")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, true)
+        .expect("native compile trait bounds succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert_eq!(native_out, "item:bolt\n");
+
+    let bad_src = r#"
+trait Show {
+    show(self) -> String
+}
+struct Plain {
+    x: Int,
+}
+print_shown<T: Show>(x: T) {
+    print(x.show())
+}
+main() {
+    p := Plain { x: 1 }
+    print_shown(p)
+}
+"#;
+    let err = check_source("bad_bound.swan", bad_src).expect_err("missing trait impl must fail");
+    assert!(err.contains("does not implement trait `Show`"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn std_collections_fs_env_process_and_net_work_in_both_interp_and_native() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let dir = std::env::temp_dir().join("swan_all_std_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let sub_dir = dir.join("sub");
+    let tmp_file = sub_dir.join("data.txt");
+    let sub_s = sub_dir.to_string_lossy().replace('\\', "/");
+    let file_s = tmp_file.to_string_lossy().replace('\\', "/");
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = std::thread::spawn(move || {
+        for _ in 0..2 {
+            if let Ok((mut conn, _)) = listener.accept() {
+                let mut buf = [0u8; 16];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                if &buf[..n] == b"PING" {
+                    let _ = conn.write_all(b"PONG");
+                }
+            }
+        }
+    });
+
+    let quiet_cmd = if cfg!(windows) {
+        "cmd /c exit 0"
+    } else {
+        "true"
+    };
+    let swan_src = dir.join("main.swan");
+    let src = format!(
+        r#"
+import std.collections
+import std.fs
+import std.env
+import std.process
+import std.net
+
+main() {{
+    m := collections.map_new()
+    collections.map_set(m, "b", 20)
+    collections.map_set(m, "a", 10)
+    print(collections.map_len(m))
+    print(collections.map_has(m, "a"))
+    match collections.map_get(m, "a") {{
+        Some(v) => print(v),
+        None => print(0),
+    }}
+    print(collections.map_keys(m).len())
+    print(collections.map_remove(m, "b"))
+    print(collections.map_len(m))
+
+    match fs.create_dir("{sub}") {{
+        Ok(_) => print("dir-ok"),
+        Err(e) => print(e),
+    }}
+    match fs.write_file("{file}", "hi") {{
+        Ok(_) => print("wr-ok"),
+        Err(e) => print(e),
+    }}
+    print(fs.exists("{file}"))
+    match fs.remove_file("{file}") {{
+        Ok(_) => print("rm-ok"),
+        Err(e) => print(e),
+    }}
+    print(fs.exists("{file}"))
+
+    match env.current_dir() {{
+        Ok(d) => print(d.len() > 0),
+        Err(_) => print(false),
+    }}
+    match process.exec("{qcmd}") {{
+        Ok(rc) => print(rc == 0),
+        Err(_) => print(false),
+    }}
+
+    match net.tcp_connect("127.0.0.1", {port}) {{
+        Ok(sock) => {{
+            _w := net.tcp_write(sock, "PING")
+            match net.tcp_read(sock, 16) {{
+                Ok(resp) => print(resp),
+                Err(e) => print(e),
+            }}
+            net.tcp_close(sock)
+        }}
+        Err(e) => print(e),
+    }}
+}}
+"#,
+        sub = sub_s,
+        file = file_s,
+        port = port,
+        qcmd = quiet_cmd
+    );
+    std::fs::write(&swan_src, src).unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interpreter runs all std");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("all_std.exe")
+    } else {
+        dir.join("all_std")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, true)
+        .expect("native compile all std succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    let _ = srv.join();
+    assert_eq!(native_out, interp_out);
+    assert_eq!(
+        native_out,
+        "2\ntrue\n10\n2\ntrue\n1\ndir-ok\nwr-ok\ntrue\nrm-ok\nfalse\ntrue\ntrue\nPONG\n"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn package_manager_add_remove_and_lockfile() {
+    let dir = std::env::temp_dir().join("swan_pkg_mgr_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let proj = swan::project::create_new_project("my_pkg", &dir).unwrap();
+    swan::project::add_dependency(&proj, "utils", "{ path = \"../utils\" }").unwrap();
+    let m1 = swan::project::load_manifest(&proj).unwrap();
+    assert_eq!(m1.dependencies.len(), 1);
+    assert_eq!(m1.dependencies[0].name, "utils");
+    let lock = std::fs::read_to_string(proj.join("swan.lock")).unwrap();
+    assert!(lock.contains("name = \"utils\""));
+
+    swan::project::remove_dependency(&proj, "utils").unwrap();
+    let m2 = swan::project::load_manifest(&proj).unwrap();
+    assert!(m2.dependencies.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

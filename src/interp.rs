@@ -228,6 +228,10 @@ pub fn interpret_function<'a>(
         frames: Vec::new(),
         tasks: HashMap::new(),
         next_task_id: 1,
+        maps: HashMap::new(),
+        next_map_id: 1,
+        sockets: HashMap::new(),
+        next_sock_id: 1,
         output,
     };
     interp.call_function(target_fn, Vec::new(), target_fn.span)
@@ -240,6 +244,10 @@ struct Interpreter<'a, 'w> {
     frames: Vec<HashMap<DefId, Value>>,
     tasks: HashMap<i64, Value>,
     next_task_id: i64,
+    maps: HashMap<i64, HashMap<String, i64>>,
+    next_map_id: i64,
+    sockets: HashMap<i64, std::net::TcpStream>,
+    next_sock_id: i64,
     output: &'w mut dyn Write,
 }
 
@@ -1309,6 +1317,234 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                         });
                     };
                     self.invoke_value(task_fn, Vec::new(), span)
+                }
+                _ => unreachable!(),
+            },
+            ("collections", "map_new") => {
+                let id = self.next_map_id;
+                self.next_map_id += 1;
+                self.maps.insert(id, HashMap::new());
+                Ok(Value::Int(id))
+            }
+            ("collections", "map_set") => match (&args[0], &args[1], &args[2]) {
+                (Value::Int(id), Value::String(k), Value::Int(v)) => {
+                    if let Some(m) = self.maps.get_mut(id) {
+                        m.insert(k.clone(), *v);
+                    }
+                    Ok(Value::Unit)
+                }
+                _ => unreachable!(),
+            },
+            ("collections", "map_get") => match (&args[0], &args[1]) {
+                (Value::Int(id), Value::String(k)) => {
+                    let opt_def = self.resolution.option_def.expect("Option");
+                    match self.maps.get(id).and_then(|m| m.get(k)) {
+                        Some(&v) => Ok(Value::Enum {
+                            def_id: opt_def,
+                            variant: self.prelude_variant(opt_def, "Some"),
+                            fields: vec![Value::Int(v)],
+                        }),
+                        None => Ok(Value::Enum {
+                            def_id: opt_def,
+                            variant: self.prelude_variant(opt_def, "None"),
+                            fields: Vec::new(),
+                        }),
+                    }
+                }
+                _ => unreachable!(),
+            },
+            ("collections", "map_has") => match (&args[0], &args[1]) {
+                (Value::Int(id), Value::String(k)) => Ok(Value::Bool(
+                    self.maps.get(id).is_some_and(|m| m.contains_key(k)),
+                )),
+                _ => unreachable!(),
+            },
+            ("collections", "map_remove") => match (&args[0], &args[1]) {
+                (Value::Int(id), Value::String(k)) => Ok(Value::Bool(
+                    self.maps.get_mut(id).is_some_and(|m| m.remove(k).is_some()),
+                )),
+                _ => unreachable!(),
+            },
+            ("collections", "map_len") => match &args[0] {
+                Value::Int(id) => Ok(Value::Int(
+                    self.maps.get(id).map(|m| m.len() as i64).unwrap_or(0),
+                )),
+                _ => unreachable!(),
+            },
+            ("collections", "map_keys") => match &args[0] {
+                Value::Int(id) => {
+                    let mut keys: Vec<String> = self
+                        .maps
+                        .get(id)
+                        .map(|m| m.keys().cloned().collect())
+                        .unwrap_or_default();
+                    keys.sort();
+                    Ok(Value::Array(keys.into_iter().map(Value::String).collect()))
+                }
+                _ => unreachable!(),
+            },
+            ("fs", "create_dir") => match &args[0] {
+                Value::String(p) => {
+                    let res_def = self.resolution.result_def.expect("Result");
+                    match std::fs::create_dir_all(p) {
+                        Ok(()) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Ok"),
+                            fields: vec![Value::Unit],
+                        }),
+                        Err(e) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Err"),
+                            fields: vec![Value::String(e.to_string())],
+                        }),
+                    }
+                }
+                _ => unreachable!(),
+            },
+            ("fs", "remove_file") => match &args[0] {
+                Value::String(p) => {
+                    let res_def = self.resolution.result_def.expect("Result");
+                    match std::fs::remove_file(p) {
+                        Ok(()) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Ok"),
+                            fields: vec![Value::Unit],
+                        }),
+                        Err(e) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Err"),
+                            fields: vec![Value::String(e.to_string())],
+                        }),
+                    }
+                }
+                _ => unreachable!(),
+            },
+            ("env", "current_dir") => {
+                let res_def = self.resolution.result_def.expect("Result");
+                match std::env::current_dir() {
+                    Ok(p) => Ok(Value::Enum {
+                        def_id: res_def,
+                        variant: self.prelude_variant(res_def, "Ok"),
+                        fields: vec![Value::String(p.to_string_lossy().into_owned())],
+                    }),
+                    Err(e) => Ok(Value::Enum {
+                        def_id: res_def,
+                        variant: self.prelude_variant(res_def, "Err"),
+                        fields: vec![Value::String(e.to_string())],
+                    }),
+                }
+            }
+            ("process", "exec") => match &args[0] {
+                Value::String(cmd_str) => {
+                    let res_def = self.resolution.result_def.expect("Result");
+                    let out = if cfg!(windows) {
+                        std::process::Command::new("cmd")
+                            .args(["/C", cmd_str])
+                            .status()
+                    } else {
+                        std::process::Command::new("sh")
+                            .args(["-c", cmd_str])
+                            .status()
+                    };
+                    match out {
+                        Ok(status) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Ok"),
+                            fields: vec![Value::Int(status.code().unwrap_or(-1) as i64)],
+                        }),
+                        Err(e) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Err"),
+                            fields: vec![Value::String(e.to_string())],
+                        }),
+                    }
+                }
+                _ => unreachable!(),
+            },
+            ("net", "tcp_connect") => match (&args[0], &args[1]) {
+                (Value::String(host), Value::Int(port)) => {
+                    let res_def = self.resolution.result_def.expect("Result");
+                    match std::net::TcpStream::connect((host.as_str(), *port as u16)) {
+                        Ok(stream) => {
+                            let id = self.next_sock_id;
+                            self.next_sock_id += 1;
+                            self.sockets.insert(id, stream);
+                            Ok(Value::Enum {
+                                def_id: res_def,
+                                variant: self.prelude_variant(res_def, "Ok"),
+                                fields: vec![Value::Int(id)],
+                            })
+                        }
+                        Err(e) => Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Err"),
+                            fields: vec![Value::String(e.to_string())],
+                        }),
+                    }
+                }
+                _ => unreachable!(),
+            },
+            ("net", "tcp_write") => match (&args[0], &args[1]) {
+                (Value::Int(id), Value::String(data)) => {
+                    use std::io::Write as _;
+                    let res_def = self.resolution.result_def.expect("Result");
+                    if let Some(stream) = self.sockets.get_mut(id) {
+                        match stream.write(data.as_bytes()) {
+                            Ok(n) => Ok(Value::Enum {
+                                def_id: res_def,
+                                variant: self.prelude_variant(res_def, "Ok"),
+                                fields: vec![Value::Int(n as i64)],
+                            }),
+                            Err(e) => Ok(Value::Enum {
+                                def_id: res_def,
+                                variant: self.prelude_variant(res_def, "Err"),
+                                fields: vec![Value::String(e.to_string())],
+                            }),
+                        }
+                    } else {
+                        Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Err"),
+                            fields: vec![Value::String("invalid socket handle".into())],
+                        })
+                    }
+                }
+                _ => unreachable!(),
+            },
+            ("net", "tcp_read") => match (&args[0], &args[1]) {
+                (Value::Int(id), Value::Int(max_bytes)) => {
+                    use std::io::Read as _;
+                    let res_def = self.resolution.result_def.expect("Result");
+                    if let Some(stream) = self.sockets.get_mut(id) {
+                        let mut buf = vec![0u8; (*max_bytes).max(0) as usize];
+                        match stream.read(&mut buf) {
+                            Ok(n) => Ok(Value::Enum {
+                                def_id: res_def,
+                                variant: self.prelude_variant(res_def, "Ok"),
+                                fields: vec![Value::String(
+                                    String::from_utf8_lossy(&buf[..n]).into_owned(),
+                                )],
+                            }),
+                            Err(e) => Ok(Value::Enum {
+                                def_id: res_def,
+                                variant: self.prelude_variant(res_def, "Err"),
+                                fields: vec![Value::String(e.to_string())],
+                            }),
+                        }
+                    } else {
+                        Ok(Value::Enum {
+                            def_id: res_def,
+                            variant: self.prelude_variant(res_def, "Err"),
+                            fields: vec![Value::String("invalid socket handle".into())],
+                        })
+                    }
+                }
+                _ => unreachable!(),
+            },
+            ("net", "tcp_close") => match &args[0] {
+                Value::Int(id) => {
+                    self.sockets.remove(id);
+                    Ok(Value::Unit)
                 }
                 _ => unreachable!(),
             },

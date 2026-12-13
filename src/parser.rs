@@ -3,6 +3,8 @@ use crate::diagnostics::{Diagnostic, DiagnosticBag};
 use crate::lexer::{Token, TokenKind};
 use crate::source::{Span, StringInterner, Symbol};
 
+type GenericParamsWithBounds = (Vec<Symbol>, Vec<(Symbol, Symbol)>);
+
 pub fn parse(
     tokens: &[Token],
     interner: &mut StringInterner,
@@ -165,14 +167,29 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_generic_params(&mut self) -> Option<Vec<Symbol>> {
+        self.parse_generic_params_with_bounds().map(|(p, _)| p)
+    }
+
+    fn parse_generic_params_with_bounds(&mut self) -> Option<GenericParamsWithBounds> {
         if *self.peek_kind() != TokenKind::Lt {
-            return Some(Vec::new());
+            return Some((Vec::new(), Vec::new()));
         }
         self.bump(); // <
         let mut params = Vec::new();
+        let mut bounds = Vec::new();
         while !matches!(self.peek_kind(), TokenKind::Gt | TokenKind::Eof) {
             let (name, _) = self.expect_ident("expected generic type parameter name")?;
             params.push(name);
+            if *self.peek_kind() == TokenKind::Colon {
+                self.bump(); // :
+                let (tr, _) = self.expect_ident("expected trait name after `:`")?;
+                bounds.push((name, tr));
+                while *self.peek_kind() == TokenKind::Plus {
+                    self.bump();
+                    let (tr2, _) = self.expect_ident("expected trait name after `+`")?;
+                    bounds.push((name, tr2));
+                }
+            }
             if *self.peek_kind() == TokenKind::Comma {
                 self.bump();
             } else {
@@ -180,7 +197,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(&TokenKind::Gt, "expected `>` after generic parameters")?;
-        Some(params)
+        Some((params, bounds))
     }
 
     fn parse_import_decl(&mut self) -> Option<ImportDecl> {
@@ -399,7 +416,7 @@ impl<'a> Parser<'a> {
 
     fn parse_fn_decl(&mut self, in_impl: bool, is_pub: bool) -> Option<FnDecl> {
         let (name, name_span) = self.expect_ident("expected function name")?;
-        let generic_params = self.parse_generic_params()?;
+        let (generic_params, generic_bounds) = self.parse_generic_params_with_bounds()?;
         self.expect(&TokenKind::LParen, "expected `(` after function name")?;
         let params = self.parse_param_list(in_impl)?;
 
@@ -418,6 +435,7 @@ impl<'a> Parser<'a> {
             name,
             name_span,
             generic_params,
+            generic_bounds,
             params,
             return_type,
             body,

@@ -61,9 +61,10 @@
 ## 4. Long-Term Goals
 
 - **Phase 7 (`0.4.0+`) — Ecosystem & Standard Library**:
-  - `[Implemented]` (`src/stdlib.rs`): Built-in `std.math`, `std.strings`, `std.io`, `std.fs`, `std.env`, `std.time`, and `std.sync` supported in both interpreter and native C11 codegen.
-  - `[Implemented]` (`src/parser.rs`, `src/typecheck.rs`): `trait` declarations, `impl Trait for Type` completeness checking, generic `impl Box<T>` methods, and generic struct literal type inference.
-  - `[Proposed]`: Package registry (`swan add`/`remove`) and `std.net` / `std.collections` (`HashMap`).
+  - `[Implemented]` (`src/stdlib.rs`): Built-in `std.math`, `std.strings`, `std.io`, `std.fs`, `std.env`, `std.time`, `std.sync`, `std.collections`, `std.process`, and `std.net` supported in both interpreter and native C11 codegen.
+  - `[Implemented]` (`src/parser.rs`, `src/typecheck.rs`): `trait` declarations, `impl Trait for Type` completeness checking, generic trait bounds (`<T: Trait>`), generic `impl Box<T>` methods, and generic struct literal type inference.
+  - `[Implemented]` (`src/project.rs`, `src/main.rs`): Package manifest `[dependencies]`, `swan add`, `swan remove`, and `swan.lock` generation.
+  - `[Proposed]`: Central package registry publishing and HTTP server/client wrappers.
 
 ---
 

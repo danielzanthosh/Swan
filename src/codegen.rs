@@ -101,7 +101,9 @@ pub fn compile_file_to_executable(
         cmd.arg("-O0").arg("-g");
     }
     cmd.arg("-w").arg(&c_path).arg("-o").arg(out_exe);
-    if !cfg!(windows) {
+    if cfg!(windows) {
+        cmd.arg("-lws2_32");
+    } else {
         cmd.arg("-lm");
     }
 
@@ -531,17 +533,26 @@ impl<'a> CGen<'a> {
              #ifdef _WIN32\n\
              #define WIN32_LEAN_AND_MEAN\n\
              #define NOMINMAX\n\
+             #include <winsock2.h>\n\
+             #include <ws2tcpip.h>\n\
              #include <windows.h>\n\
+             #include <direct.h>\n\
+             #include <io.h>\n\
              #else\n\
              #include <time.h>\n\
              #include <unistd.h>\n\
              #include <pthread.h>\n\
+             #include <sys/stat.h>\n\
+             #include <sys/types.h>\n\
+             #include <sys/socket.h>\n\
+             #include <netdb.h>\n\
              #endif\n\
              #include <stdio.h>\n\
              #include <stdlib.h>\n\
              #include <stdint.h>\n\
              #include <stdbool.h>\n\
              #include <string.h>\n\
+             #include <errno.h>\n\
              #include <inttypes.h>\n\
              #include <math.h>\n\
              #include <ctype.h>\n\n\
@@ -598,8 +609,80 @@ impl<'a> CGen<'a> {
                  pthread_join(t->thread, NULL);\n\
              #endif\n\
                  int64_t res = t->result; free(t); return res;\n\
-             }\n\n\
+             }\n\
+             typedef struct { const char* key; int64_t val; } swan_map_entry_t;\n\
+             typedef struct { size_t len; size_t cap; swan_map_entry_t* items; } swan_map_t;\n\
+             static inline int64_t swan_map_new(void) { swan_map_t* m = (swan_map_t*)calloc(1, sizeof(swan_map_t)); return (int64_t)(intptr_t)m; }\n\
+             static inline void swan_map_set(int64_t h, const char* k, int64_t v) {\n\
+                 swan_map_t* m = (swan_map_t*)(intptr_t)h;\n\
+                 for (size_t i = 0; i < m->len; i++) { if (strcmp(m->items[i].key, k) == 0) { m->items[i].val = v; return; } }\n\
+                 if (m->len >= m->cap) { m->cap = m->cap ? m->cap * 2 : 8; m->items = (swan_map_entry_t*)realloc(m->items, m->cap * sizeof(swan_map_entry_t)); }\n\
+                 size_t kl = strlen(k) + 1; char* kc = (char*)malloc(kl); memcpy(kc, k, kl);\n\
+                 m->items[m->len++] = (swan_map_entry_t){ kc, v };\n\
+             }\n\
+             static inline bool swan_map_try_get(int64_t h, const char* k, int64_t* out) {\n\
+                 swan_map_t* m = (swan_map_t*)(intptr_t)h;\n\
+                 for (size_t i = 0; i < m->len; i++) { if (strcmp(m->items[i].key, k) == 0) { *out = m->items[i].val; return true; } }\n\
+                 return false;\n\
+             }\n\
+             static inline bool swan_map_has(int64_t h, const char* k) { int64_t d; return swan_map_try_get(h, k, &d); }\n\
+             static inline bool swan_map_remove(int64_t h, const char* k) {\n\
+                 swan_map_t* m = (swan_map_t*)(intptr_t)h;\n\
+                 for (size_t i = 0; i < m->len; i++) { if (strcmp(m->items[i].key, k) == 0) { m->items[i] = m->items[--m->len]; return true; } }\n\
+                 return false;\n\
+             }\n\
+             static inline int64_t swan_map_len(int64_t h) { swan_map_t* m = (swan_map_t*)(intptr_t)h; return (int64_t)m->len; }\n\
+             static int swan_cmp_cstr(const void* a, const void* b) { return strcmp(*(const char* const*)a, *(const char* const*)b); }\n\n\
              typedef struct { char _u; } swan_unit_t;\n\
+             static inline void swan_net_init(void) {\n\
+             #ifdef _WIN32\n\
+                 static int inited = 0; if (!inited) { WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa); inited = 1; }\n\
+             #endif\n\
+             }\n\
+             static inline int64_t swan_tcp_connect(const char* host, int64_t port) {\n\
+                 swan_net_init();\n\
+                 char pbuf[16]; snprintf(pbuf, sizeof(pbuf), \"%lld\", (long long)port);\n\
+                 struct addrinfo hints = {0}, *res = NULL;\n\
+                 hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM;\n\
+                 if (getaddrinfo(host, pbuf, &hints, &res) != 0 || !res) return -1;\n\
+                 intptr_t fd = (intptr_t)socket(res->ai_family, res->ai_socktype, res->ai_protocol);\n\
+                 if (fd < 0 || connect((int)fd, res->ai_addr, (int)res->ai_addrlen) != 0) {\n\
+                     if (fd >= 0) {\n\
+             #ifdef _WIN32\n\
+                         closesocket((SOCKET)fd);\n\
+             #else\n\
+                         close((int)fd);\n\
+             #endif\n\
+                     }\n\
+                     freeaddrinfo(res); return -1;\n\
+                 }\n\
+                 freeaddrinfo(res); return (int64_t)fd;\n\
+             }\n\
+             static inline int64_t swan_tcp_write(int64_t fd, const char* data) {\n\
+             #ifdef _WIN32\n\
+                 return (int64_t)send((SOCKET)fd, data, (int)strlen(data), 0);\n\
+             #else\n\
+                 return (int64_t)send((int)fd, data, strlen(data), 0);\n\
+             #endif\n\
+             }\n\
+             static inline const char* swan_tcp_read(int64_t fd, int64_t maxb) {\n\
+                 if (maxb <= 0) { char* b = (char*)malloc(1); b[0] = '\\0'; return b; }\n\
+                 char* b = (char*)malloc((size_t)maxb + 1);\n\
+             #ifdef _WIN32\n\
+                 int n = recv((SOCKET)fd, b, (int)maxb, 0);\n\
+             #else\n\
+                 ssize_t n = recv((int)fd, b, (size_t)maxb, 0);\n\
+             #endif\n\
+                 if (n < 0) { free(b); return NULL; }\n\
+                 b[n] = '\\0'; return b;\n\
+             }\n\
+             static inline void swan_tcp_close(int64_t fd) {\n\
+             #ifdef _WIN32\n\
+                 closesocket((SOCKET)fd);\n\
+             #else\n\
+                 close((int)fd);\n\
+             #endif\n\
+             }\n\
              static const swan_unit_t SWAN_UNIT = {0};\n\
              typedef struct { int64_t start; int64_t end; bool inclusive; } swan_range_t;\n\n\
              static inline int64_t swan_div_i64(int64_t a, int64_t b) {\n\
@@ -908,6 +991,9 @@ impl<'a> CGen<'a> {
                 let _ = writeln!(body_out, "    return {};", val);
             }
         } else {
+            if let Some(val) = tail_expr {
+                let _ = writeln!(body_out, "    (void)({});", val);
+            }
             let _ = writeln!(body_out, "    return SWAN_UNIT;");
         }
         let _ = writeln!(body_out, "}}");
@@ -1511,6 +1597,7 @@ impl<'a> CGen<'a> {
                 if resolved_ret != self.tc.types.unit && resolved_ret != self.tc.types.never {
                     let _ = writeln!(body_out, "    return {};", bval);
                 } else {
+                    let _ = writeln!(body_out, "    (void)({});", bval);
                     let _ = writeln!(body_out, "    return SWAN_UNIT;");
                 }
                 let _ = writeln!(body_out, "}}");
@@ -2099,6 +2186,261 @@ impl<'a> CGen<'a> {
                 Ok(format!("swan_std_sync_spawn({}.fn, {}.env)", tmp, tmp))
             }
             ("sync", "join") => Ok(format!("swan_std_sync_join({})", c_args[0])),
+            ("collections", "map_new") => Ok("swan_map_new()".to_owned()),
+            ("collections", "map_set") => {
+                let _ = writeln!(
+                    out,
+                    "{}swan_map_set({}, {}, {});",
+                    ind, c_args[0], c_args[1], c_args[2]
+                );
+                Ok("SWAN_UNIT".to_owned())
+            }
+            ("collections", "map_get") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let opt_def = self.resolution.option_def.expect("Option");
+                let vars = &self.tc.enum_variants[&opt_def];
+                let some_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Some")
+                    .unwrap_or(0);
+                let none_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "None")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ int64_t _mv = 0; if (swan_map_try_get({}, {}, &_mv)) {{ {}.tag = {}; {}.data.v{}.f0 = _mv; }} else {{ {}.tag = {}; }} }}",
+                    ind,
+                    cty,
+                    tmp,
+                    c_args[0],
+                    c_args[1],
+                    tmp,
+                    some_tag,
+                    tmp,
+                    some_tag,
+                    tmp,
+                    none_tag
+                );
+                Ok(tmp)
+            }
+            ("collections", "map_has") => Ok(format!("swan_map_has({}, {})", c_args[0], c_args[1])),
+            ("collections", "map_remove") => {
+                Ok(format!("swan_map_remove({}, {})", c_args[0], c_args[1]))
+            }
+            ("collections", "map_len") => Ok(format!("swan_map_len({})", c_args[0])),
+            ("collections", "map_keys") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ swan_map_t* _m = (swan_map_t*)(intptr_t)({}); for (size_t _i = 0; _i < _m->len; _i++) {}_push(&{}, _m->items[_i].key); if ({}.len > 1) qsort({}.data, (size_t){}.len, sizeof(const char*), swan_cmp_cstr); }}",
+                    ind, cty, tmp, c_args[0], cty, tmp, tmp, tmp, tmp
+                );
+                Ok(tmp)
+            }
+            ("fs", "create_dir") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let res_def = self.resolution.result_def.expect("Result");
+                let vars = &self.tc.enum_variants[&res_def];
+                let ok_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Ok")
+                    .unwrap_or(0);
+                let err_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Err")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ int _rc = \n#ifdef _WIN32\n_mkdir({})\n#else\nmkdir({}, 0755)\n#endif\n; if (_rc == 0 || errno == EEXIST) {{ {}.tag = {}; {}.data.v{}.f0 = SWAN_UNIT; }} else {{ {}.tag = {}; {}.data.v{}.f0 = \"create_dir failed\"; }} }}",
+                    ind,
+                    cty,
+                    tmp,
+                    c_args[0],
+                    c_args[0],
+                    tmp,
+                    ok_tag,
+                    tmp,
+                    ok_tag,
+                    tmp,
+                    err_tag,
+                    tmp,
+                    err_tag
+                );
+                Ok(tmp)
+            }
+            ("fs", "remove_file") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let res_def = self.resolution.result_def.expect("Result");
+                let vars = &self.tc.enum_variants[&res_def];
+                let ok_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Ok")
+                    .unwrap_or(0);
+                let err_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Err")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; if (remove({}) == 0) {{ {}.tag = {}; {}.data.v{}.f0 = SWAN_UNIT; }} else {{ {}.tag = {}; {}.data.v{}.f0 = \"remove_file failed\"; }}",
+                    ind, cty, tmp, c_args[0], tmp, ok_tag, tmp, ok_tag, tmp, err_tag, tmp, err_tag
+                );
+                Ok(tmp)
+            }
+            ("env", "current_dir") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let res_def = self.resolution.result_def.expect("Result");
+                let vars = &self.tc.enum_variants[&res_def];
+                let ok_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Ok")
+                    .unwrap_or(0);
+                let err_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Err")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ char* _cw = (char*)malloc(4096); if (\n#ifdef _WIN32\n_getcwd(_cw, 4096)\n#else\ngetcwd(_cw, 4096)\n#endif\n != NULL) {{ {}.tag = {}; {}.data.v{}.f0 = _cw; }} else {{ free(_cw); {}.tag = {}; {}.data.v{}.f0 = \"current_dir failed\"; }} }}",
+                    ind, cty, tmp, tmp, ok_tag, tmp, ok_tag, tmp, err_tag, tmp, err_tag
+                );
+                Ok(tmp)
+            }
+            ("process", "exec") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let res_def = self.resolution.result_def.expect("Result");
+                let vars = &self.tc.enum_variants[&res_def];
+                let ok_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Ok")
+                    .unwrap_or(0);
+                let err_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Err")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ int _rc = system({}); if (_rc != -1) {{ {}.tag = {}; {}.data.v{}.f0 = (int64_t)_rc; }} else {{ {}.tag = {}; {}.data.v{}.f0 = \"exec failed\"; }} }}",
+                    ind, cty, tmp, c_args[0], tmp, ok_tag, tmp, ok_tag, tmp, err_tag, tmp, err_tag
+                );
+                Ok(tmp)
+            }
+            ("net", "tcp_connect") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let res_def = self.resolution.result_def.expect("Result");
+                let vars = &self.tc.enum_variants[&res_def];
+                let ok_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Ok")
+                    .unwrap_or(0);
+                let err_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Err")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ int64_t _fd = swan_tcp_connect({}, {}); if (_fd >= 0) {{ {}.tag = {}; {}.data.v{}.f0 = _fd; }} else {{ {}.tag = {}; {}.data.v{}.f0 = \"tcp_connect failed\"; }} }}",
+                    ind,
+                    cty,
+                    tmp,
+                    c_args[0],
+                    c_args[1],
+                    tmp,
+                    ok_tag,
+                    tmp,
+                    ok_tag,
+                    tmp,
+                    err_tag,
+                    tmp,
+                    err_tag
+                );
+                Ok(tmp)
+            }
+            ("net", "tcp_write") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let res_def = self.resolution.result_def.expect("Result");
+                let vars = &self.tc.enum_variants[&res_def];
+                let ok_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Ok")
+                    .unwrap_or(0);
+                let err_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Err")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ int64_t _wn = swan_tcp_write({}, {}); if (_wn >= 0) {{ {}.tag = {}; {}.data.v{}.f0 = _wn; }} else {{ {}.tag = {}; {}.data.v{}.f0 = \"tcp_write failed\"; }} }}",
+                    ind,
+                    cty,
+                    tmp,
+                    c_args[0],
+                    c_args[1],
+                    tmp,
+                    ok_tag,
+                    tmp,
+                    ok_tag,
+                    tmp,
+                    err_tag,
+                    tmp,
+                    err_tag
+                );
+                Ok(tmp)
+            }
+            ("net", "tcp_read") => {
+                let res_ty = self.tc.node_types[&call_expr.id];
+                let cty = self.c_type(res_ty);
+                let tmp = self.next_tmp();
+                let res_def = self.resolution.result_def.expect("Result");
+                let vars = &self.tc.enum_variants[&res_def];
+                let ok_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Ok")
+                    .unwrap_or(0);
+                let err_tag = vars
+                    .iter()
+                    .position(|(n, _, _)| self.sym(*n) == "Err")
+                    .unwrap_or(1);
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = {{0}}; {{ const char* _rb = swan_tcp_read({}, {}); if (_rb != NULL) {{ {}.tag = {}; {}.data.v{}.f0 = _rb; }} else {{ {}.tag = {}; {}.data.v{}.f0 = \"tcp_read failed\"; }} }}",
+                    ind,
+                    cty,
+                    tmp,
+                    c_args[0],
+                    c_args[1],
+                    tmp,
+                    ok_tag,
+                    tmp,
+                    ok_tag,
+                    tmp,
+                    err_tag,
+                    tmp,
+                    err_tag
+                );
+                Ok(tmp)
+            }
+            ("net", "tcp_close") => {
+                let _ = writeln!(out, "{}swan_tcp_close({});", ind, c_args[0]);
+                Ok("SWAN_UNIT".to_owned())
+            }
             ("fs", "exists") => Ok(format!("swan_std_fs_exists({})", c_args[0])),
             ("fs", "read_file") => {
                 let res_ty = self.tc.node_types[&call_expr.id];

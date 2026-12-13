@@ -175,7 +175,10 @@ pub fn typecheck_program(
         struct_fields: HashMap::new(),
         enum_variants: HashMap::new(),
         generic_params: HashMap::new(),
+        trait_methods: HashMap::new(),
+        fn_bounds: HashMap::new(),
         active_type_params: Vec::new(),
+        active_bounds: Vec::new(),
         resolution,
         interner,
         diags,
@@ -200,7 +203,10 @@ struct TypeChecker<'a> {
     struct_fields: HashMap<DefId, Vec<(Symbol, TypeId)>>,
     enum_variants: HashMap<DefId, Vec<(Symbol, DefId, Vec<TypeId>)>>,
     generic_params: HashMap<DefId, Vec<Symbol>>,
+    trait_methods: HashMap<Symbol, Vec<(Symbol, Vec<TypeId>, TypeId)>>,
+    fn_bounds: HashMap<DefId, Vec<(Symbol, Symbol)>>,
     active_type_params: Vec<Symbol>,
+    active_bounds: Vec<(Symbol, Symbol)>,
     resolution: &'a ResolutionMap,
     interner: &'a StringInterner,
     diags: &'a mut DiagnosticBag,
@@ -239,6 +245,13 @@ impl<'a> TypeChecker<'a> {
                 self.types.alloc(Type::Applied {
                     base,
                     args: vec![self.types.string],
+                })
+            }
+            StdType::ResultInt => {
+                let base = self.resolution.result_def.expect("prelude Result");
+                self.types.alloc(Type::Applied {
+                    base,
+                    args: vec![self.types.int, self.types.string],
                 })
             }
             StdType::ResultString => {
@@ -499,8 +512,26 @@ impl<'a> TypeChecker<'a> {
                     self.register_fn_sig(func, None);
                 }
                 Item::Trait(t) => {
-                    // Trait method signatures are checked when implemented on concrete types
-                    let _ = t;
+                    let mut sigs = Vec::new();
+                    for m in &t.methods {
+                        let mut ptys = Vec::new();
+                        for p in &m.params {
+                            if p.is_self {
+                                ptys.push(self.types.unit);
+                            } else if let Some(te) = &p.ty {
+                                ptys.push(self.resolve_type_expr(te));
+                            } else {
+                                ptys.push(self.types.error);
+                            }
+                        }
+                        let rty = m
+                            .ret_type
+                            .as_ref()
+                            .map(|rt| self.resolve_type_expr(rt))
+                            .unwrap_or(self.types.unit);
+                        sigs.push((m.name, ptys, rty));
+                    }
+                    self.trait_methods.insert(t.name, sigs);
                 }
                 Item::Impl(imp) => {
                     if let Some(&target_def) = self.resolution.node_to_def.get(&imp.id) {
@@ -561,8 +592,26 @@ impl<'a> TypeChecker<'a> {
             match item {
                 Item::Function(func) => self.check_fn_body(func),
                 Item::Trait(t) => {
-                    // Trait method signatures are checked when implemented on concrete types
-                    let _ = t;
+                    let mut sigs = Vec::new();
+                    for m in &t.methods {
+                        let mut ptys = Vec::new();
+                        for p in &m.params {
+                            if p.is_self {
+                                ptys.push(self.types.unit);
+                            } else if let Some(te) = &p.ty {
+                                ptys.push(self.resolve_type_expr(te));
+                            } else {
+                                ptys.push(self.types.error);
+                            }
+                        }
+                        let rty = m
+                            .ret_type
+                            .as_ref()
+                            .map(|rt| self.resolve_type_expr(rt))
+                            .unwrap_or(self.types.unit);
+                        sigs.push((m.name, ptys, rty));
+                    }
+                    self.trait_methods.insert(t.name, sigs);
                 }
                 Item::Impl(imp) => {
                     self.active_type_params.extend(&imp.generic_params);
@@ -591,6 +640,9 @@ impl<'a> TypeChecker<'a> {
         self.active_type_params.extend(&func.generic_params);
         self.generic_params
             .insert(fn_def, func.generic_params.clone());
+        if !func.generic_bounds.is_empty() {
+            self.fn_bounds.insert(fn_def, func.generic_bounds.clone());
+        }
         let mut param_tys = Vec::with_capacity(func.params.len());
         for param in &func.params {
             let pty = if param.is_self {
@@ -622,7 +674,9 @@ impl<'a> TypeChecker<'a> {
             return;
         };
         let prev_active = self.active_type_params.clone();
+        let prev_bounds = self.active_bounds.clone();
         self.active_type_params.extend(&func.generic_params);
+        self.active_bounds.extend(&func.generic_bounds);
         let ret_ty = match self
             .def_types
             .get(&fn_def)
@@ -634,6 +688,7 @@ impl<'a> TypeChecker<'a> {
         self.current_ret = ret_ty;
         let body_ty = self.check_block(&func.body);
         self.active_type_params = prev_active;
+        self.active_bounds = prev_bounds;
         if self.unify(ret_ty, body_ty).is_none() {
             let expected = self.fmt_ty(ret_ty);
             let found = self.fmt_ty(body_ty);
@@ -1980,6 +2035,50 @@ impl<'a> TypeChecker<'a> {
                 while let Type::Ref { inner, .. } = self.types.get(deref_obj).clone() {
                     deref_obj = inner;
                 }
+                if let Type::TypeParam(tp_sym) = self.types.get(deref_obj).clone() {
+                    let bounds: Vec<Symbol> = self
+                        .active_bounds
+                        .iter()
+                        .filter(|(p, _)| *p == tp_sym)
+                        .map(|(_, tr)| *tr)
+                        .collect();
+                    for tr_sym in bounds {
+                        if let Some(methods) = self.trait_methods.get(&tr_sym).cloned()
+                            && let Some((_, params, ret)) =
+                                methods.iter().find(|(mn, _, _)| *mn == *field)
+                        {
+                            let expected_args = &params[1..];
+                            if expected_args.len() != arg_tys.len() {
+                                self.diags.push(Diagnostic::error(
+                                    "E0308",
+                                    format!(
+                                        "method expects {} argument(s), found {}",
+                                        expected_args.len(),
+                                        arg_tys.len()
+                                    ),
+                                    span,
+                                ));
+                                return *ret;
+                            }
+                            for ((pty, aty), aexpr) in
+                                expected_args.iter().zip(arg_tys.iter()).zip(args.iter())
+                            {
+                                if self.unify(*pty, *aty).is_none() {
+                                    self.diags.push(Diagnostic::error(
+                                        "E0308",
+                                        format!(
+                                            "mismatched argument type: expected `{}`, found `{}`",
+                                            self.fmt_ty(*pty),
+                                            self.fmt_ty(*aty)
+                                        ),
+                                        aexpr.span,
+                                    ));
+                                }
+                            }
+                            return *ret;
+                        }
+                    }
+                }
                 let (type_def, type_args) = match self.types.get(deref_obj).clone() {
                     Type::Struct(d) | Type::Enum(d) => (Some(d), Vec::new()),
                     Type::Applied { base, args } => (Some(base), args),
@@ -2133,6 +2232,36 @@ impl<'a> TypeChecker<'a> {
         }
         if let Some(h) = hint {
             self.infer_subst(ret, h, &mut subst);
+        }
+        if let ExprKind::Var(_) = callee.kind
+            && let Some(&fn_def) = self.resolution.node_to_def.get(&callee.id)
+            && let Some(bounds) = self.fn_bounds.get(&fn_def).cloned()
+        {
+            for (tp_sym, tr_sym) in bounds {
+                if let Some(&conc_ty) = subst.get(&tp_sym)
+                    && conc_ty != self.types.error
+                {
+                    let ok = match self.types.get(conc_ty) {
+                        Type::Struct(td) | Type::Enum(td) | Type::Applied { base: td, .. } => {
+                            self.resolution.trait_impls.contains(&(*td, tr_sym))
+                        }
+                        Type::TypeParam(other) => self.active_bounds.contains(&(*other, tr_sym)),
+                        _ => false,
+                    };
+                    if !ok {
+                        let tr_name = self.interner.resolve(tr_sym);
+                        self.diags.push(Diagnostic::error(
+                            "E0308",
+                            format!(
+                                "type `{}` does not implement trait `{}`",
+                                self.fmt_ty(conc_ty),
+                                tr_name
+                            ),
+                            span,
+                        ));
+                    }
+                }
+            }
         }
         let inst_params: Vec<TypeId> = params.iter().map(|p| self.substitute(*p, &subst)).collect();
         let inst_ret = self.substitute(ret, &subst);

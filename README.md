@@ -11,12 +11,12 @@
 
 - **Types & Bindings**: `Int` (`i64`), `Float` (`f64`), `Bool`, `Char`, `String` (with `\(...)` interpolation), `Unit`, `:=` immutable bindings, `mut` mutable bindings, local type inference, explicit `as` casts, `.to_float()` / `.to_int()` / `.to_string()`, and `.parse_int()` / `.parse_float()`.
 - **Control Flow**: `if`/`else` expressions, `while`, `loop`, `for ... in` (over ranges `..` / `..=` and arrays), `return`, `break`, `continue`.
-- **Data Modeling, Traits & Pattern Matching**: `struct`, generic `impl Box<T>` methods, `trait` & `impl Trait for Type` (including deterministic `Drop` hooks), `enum` with associated values, and `match` expressions with compile-time exhaustiveness checking.
+- **Data Modeling, Traits & Pattern Matching**: `struct`, generic `impl Box<T>` methods, `trait` & `impl Trait for Type` (including deterministic `Drop` hooks), generic trait bounds (`<T: Trait>`), `enum` with associated values, and `match` expressions with compile-time exhaustiveness checking.
 - **Collections & Functional**: Arrays (`[T]`, indexing, `.len()`, `.push()`), tuples (`(T1, T2)`, `.0`), closures (`x => x + 1`), and data-first pipelines (`|>`).
 - **Generics & Error Handling**: Generic functions/structs/enums, prelude `Option<T>` (`Some`, `None`) and `Result<T, E>` (`Ok`, `Err`), and `?` error propagation.
 - **Modules & Ownership**: Multi-file `import` with `pub` visibility enforcement, CFG MIR lowering, borrow-by-default parameters with `mut` exclusive borrows (`E0502`) and explicit `own` ownership transfer, first-class `&T` / `&mut T` references with NLL-style cross-statement borrow checking (`E0502`, `E0505`, `E0506`, `E0515`), fixed-point use-after-move (`E0382`) / borrowed-move (`E0383`) checking, and deterministic MIR `Drop` insertion.
-- **Standard Library (`import std.*`)**: Built-in `std.math` (including `sin`, `cos`, `log`, `pi`, `e`, `rand_int`), `std.strings`, `std.io` (`read_line`, `read_int`, `read_float`, `write`, `eprint`), `std.fs`, `std.env`, `std.time` (`now_ms`, `sleep_ms`), and `std.sync` (`spawn`, `join` backed by OS threads in native builds) working identically in both the interpreter and native binaries.
-- **Tooling**: `swan new`, `swan init`, `swan build`, `swan run`, `swan check`, `swan test`, `swan fmt`, `swan doc`, `swan clean`, `swan lsp`, `swanc`, plus [VS Code](editors/vscode/README.md) and [Zed](editors/zed/README.md) extensions.
+- **Standard Library (`import std.*`)**: Built-in `std.math`, `std.strings`, `std.io`, `std.fs` (`read_file`, `write_file`, `exists`, `create_dir`, `remove_file`), `std.env` (`args`, `var`, `current_dir`), `std.time`, `std.sync`, `std.collections` (`map_*`), `std.process` (`exec`), and `std.net` (`tcp_connect`, `tcp_write`, `tcp_read`, `tcp_close`) working identically in both the interpreter and native binaries.
+- **Tooling**: `swan new`, `swan init`, `swan build`, `swan run`, `swan check`, `swan test`, `swan fmt`, `swan doc`, `swan clean`, `swan add`, `swan remove`, `swan lsp`, `swanc`, plus [VS Code](editors/vscode/README.md) and [Zed](editors/zed/README.md) extensions.
 
 ---
 

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, DiagnosticBag};
@@ -42,6 +42,8 @@ pub struct ResolutionMap {
     pub traits_by_name: HashMap<Symbol, DefId>,
     /// `(type_def_id, method_name) -> method_def_id`
     pub methods: HashMap<(DefId, Symbol), DefId>,
+    /// `(type_def_id, trait_name)` for `impl Trait for Type`
+    pub trait_impls: HashSet<(DefId, Symbol)>,
     /// `type_def_id -> drop_method_def_id` for `impl Drop for Type`
     pub drop_impls: HashMap<DefId, DefId>,
     /// `(enum_def_id, variant_name) -> variant_def_id`
@@ -345,6 +347,7 @@ impl<'a> Resolver<'a> {
                 self.map.node_to_def.insert(imp.id, target_def);
                 let is_drop_trait = if let Some(tn) = imp.trait_name {
                     let tname = self.interner.resolve(tn).to_owned();
+                    self.map.trait_impls.insert((target_def, tn));
                     if tname == "Drop" {
                         true
                     } else {

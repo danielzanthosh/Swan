@@ -14,7 +14,8 @@ use swan::lexer::lex;
 use swan::lsp::run_stdio_lsp;
 use swan::parser::parse;
 use swan::project::{
-    collect_test_files, create_new_project, find_project_root, init_existing_project, load_manifest,
+    add_dependency, collect_test_files, create_new_project, find_project_root,
+    init_existing_project, load_manifest, remove_dependency, write_lockfile,
 };
 use swan::source::{SourceMap, StringInterner};
 
@@ -40,6 +41,8 @@ fn print_usage() {
     println!("    fmt [--check]    Format Swan source files");
     println!("    doc              Generate Markdown API documentation in build/doc/");
     println!("    clean            Remove the build/ directory");
+    println!("    add <pkg>        Add a dependency to swan.toml and update swan.lock");
+    println!("    remove <pkg>     Remove a dependency from swan.toml and update swan.lock");
     println!("    lsp              Start the Swan Language Server over stdio");
     println!();
     println!("{}", color::bold_green("OPTIONS:", c));
@@ -157,6 +160,8 @@ fn main() {
     let rest = &args[1..];
 
     let mut manifest_path: Option<String> = None;
+    let mut dep_path: Option<String> = None;
+    let mut dep_git: Option<String> = None;
     let mut release = false;
     let mut check_only = false;
     let mut verbose = false;
@@ -175,6 +180,12 @@ fn main() {
             "--all-targets" | "--nocapture" | "--lib" | "--bin" | "-q" | "--quiet" => {}
             "--manifest-path" => {
                 manifest_path = Some(parse_flag_value(rest, &mut i, "--manifest-path"));
+            }
+            "--path" => {
+                dep_path = Some(parse_flag_value(rest, &mut i, "--path"));
+            }
+            "--git" => {
+                dep_git = Some(parse_flag_value(rest, &mut i, "--git"));
             }
             "--color" => {
                 let v = parse_flag_value(rest, &mut i, "--color");
@@ -286,6 +297,9 @@ fn main() {
                     process::exit(1);
                 }
             };
+            if !manifest.dependencies.is_empty() {
+                let _ = write_lockfile(&root, &manifest);
+            }
             let entry = root.join(&manifest.entry);
             let profile = if release { "release" } else { "debug" };
             let out_dir = root.join("build").join(profile);
@@ -385,6 +399,63 @@ fn main() {
             }
             status_stdout("     Removed", &build_dir.display().to_string());
         }
+        "add" => {
+            let Some(pkg) = positional.first() else {
+                eprint_err_msg("error: `swan add` requires a package name\n");
+                process::exit(2);
+            };
+            let root = match resolve_project_root(manifest_path.as_deref()) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprint_err_msg(&e);
+                    process::exit(1);
+                }
+            };
+            let source = if let Some(p) = dep_path {
+                format!("{{ path = \"{}\" }}", p.replace('\\', "/"))
+            } else if let Some(g) = dep_git {
+                format!("{{ git = \"{}\" }}", g)
+            } else {
+                positional
+                    .get(1)
+                    .cloned()
+                    .unwrap_or_else(|| "0.1.0".to_owned())
+            };
+            match add_dependency(&root, pkg, &source) {
+                Ok(_) => {
+                    status_stdout(
+                        "      Adding",
+                        &format!("{} ({}) to swan.toml", pkg, source),
+                    );
+                }
+                Err(e) => {
+                    eprint_err_msg(&e);
+                    process::exit(1);
+                }
+            }
+        }
+        "remove" => {
+            let Some(pkg) = positional.first() else {
+                eprint_err_msg("error: `swan remove` requires a package name\n");
+                process::exit(2);
+            };
+            let root = match resolve_project_root(manifest_path.as_deref()) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprint_err_msg(&e);
+                    process::exit(1);
+                }
+            };
+            match remove_dependency(&root, pkg) {
+                Ok(_) => {
+                    status_stdout("    Removing", &format!("{} from swan.toml", pkg));
+                }
+                Err(e) => {
+                    eprint_err_msg(&e);
+                    process::exit(1);
+                }
+            }
+        }
         "doc" => {
             let root = match resolve_project_root(manifest_path.as_deref()) {
                 Ok(r) => r,
@@ -400,6 +471,9 @@ fn main() {
                     process::exit(1);
                 }
             };
+            if !manifest.dependencies.is_empty() {
+                let _ = write_lockfile(&root, &manifest);
+            }
             let doc_dir = root.join("build").join("doc");
             if let Err(e) = fs::create_dir_all(&doc_dir) {
                 eprint_err_msg(&format!(

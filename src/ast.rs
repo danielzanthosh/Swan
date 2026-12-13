@@ -122,6 +122,7 @@ pub struct FnDecl {
     pub name: Symbol,
     pub name_span: Span,
     pub generic_params: Vec<Symbol>,
+    pub generic_bounds: Vec<(Symbol, Symbol)>,
     pub params: Vec<Param>,
     pub return_type: Option<TypeExpr>,
     pub body: Block,

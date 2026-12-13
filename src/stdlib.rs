@@ -9,6 +9,7 @@ pub enum StdType {
     OptionInt,
     OptionFloat,
     OptionString,
+    ResultInt,
     ResultString,
     ResultUnit,
     FnVoidToInt,
@@ -224,6 +225,18 @@ const FS_FNS: &[StdFnSig] = &[
         params: &[StdType::String],
         ret: StdType::Bool,
     },
+    StdFnSig {
+        module: "fs",
+        name: "create_dir",
+        params: &[StdType::String],
+        ret: StdType::ResultUnit,
+    },
+    StdFnSig {
+        module: "fs",
+        name: "remove_file",
+        params: &[StdType::String],
+        ret: StdType::ResultUnit,
+    },
 ];
 
 const ENV_FNS: &[StdFnSig] = &[
@@ -238,6 +251,12 @@ const ENV_FNS: &[StdFnSig] = &[
         name: "var",
         params: &[StdType::String],
         ret: StdType::OptionString,
+    },
+    StdFnSig {
+        module: "env",
+        name: "current_dir",
+        params: &[],
+        ret: StdType::ResultString,
     },
 ];
 
@@ -271,6 +290,85 @@ const SYNC_FNS: &[StdFnSig] = &[
     },
 ];
 
+const COLLECTIONS_FNS: &[StdFnSig] = &[
+    StdFnSig {
+        module: "collections",
+        name: "map_new",
+        params: &[],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "collections",
+        name: "map_set",
+        params: &[StdType::Int, StdType::String, StdType::Int],
+        ret: StdType::Unit,
+    },
+    StdFnSig {
+        module: "collections",
+        name: "map_get",
+        params: &[StdType::Int, StdType::String],
+        ret: StdType::OptionInt,
+    },
+    StdFnSig {
+        module: "collections",
+        name: "map_has",
+        params: &[StdType::Int, StdType::String],
+        ret: StdType::Bool,
+    },
+    StdFnSig {
+        module: "collections",
+        name: "map_remove",
+        params: &[StdType::Int, StdType::String],
+        ret: StdType::Bool,
+    },
+    StdFnSig {
+        module: "collections",
+        name: "map_len",
+        params: &[StdType::Int],
+        ret: StdType::Int,
+    },
+    StdFnSig {
+        module: "collections",
+        name: "map_keys",
+        params: &[StdType::Int],
+        ret: StdType::ArrayString,
+    },
+];
+
+const PROCESS_FNS: &[StdFnSig] = &[StdFnSig {
+    module: "process",
+    name: "exec",
+    params: &[StdType::String],
+    ret: StdType::ResultInt,
+}];
+
+const NET_FNS: &[StdFnSig] = &[
+    StdFnSig {
+        module: "net",
+        name: "tcp_connect",
+        params: &[StdType::String, StdType::Int],
+        ret: StdType::ResultInt,
+    },
+    StdFnSig {
+        module: "net",
+        name: "tcp_write",
+        params: &[StdType::Int, StdType::String],
+        ret: StdType::ResultInt,
+    },
+    StdFnSig {
+        module: "net",
+        name: "tcp_read",
+        params: &[StdType::Int, StdType::Int],
+        ret: StdType::ResultString,
+    },
+    StdFnSig {
+        module: "net",
+        name: "tcp_close",
+        params: &[StdType::Int],
+        ret: StdType::Unit,
+    },
+];
+
 pub fn module_functions(module_name: &str) -> Option<&'static [StdFnSig]> {
     match module_name {
         "math" => Some(MATH_FNS),
@@ -280,6 +378,9 @@ pub fn module_functions(module_name: &str) -> Option<&'static [StdFnSig]> {
         "env" => Some(ENV_FNS),
         "time" => Some(TIME_FNS),
         "sync" => Some(SYNC_FNS),
+        "collections" => Some(COLLECTIONS_FNS),
+        "process" => Some(PROCESS_FNS),
+        "net" => Some(NET_FNS),
         _ => None,
     }
 }

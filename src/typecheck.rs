@@ -26,6 +26,7 @@ pub enum Type {
     Applied { base: DefId, args: Vec<TypeId> },
     TypeParam(Symbol),
     Function { params: Vec<TypeId>, ret: TypeId },
+    Ref { mutable: bool, inner: TypeId },
     Error,
 }
 
@@ -140,6 +141,13 @@ impl TypeTable {
                     self.format(*ret, resolution, interner)
                 )
             }
+            Type::Ref { mutable, inner } => {
+                if *mutable {
+                    format!("&mut {}", self.format(*inner, resolution, interner))
+                } else {
+                    format!("&{}", self.format(*inner, resolution, interner))
+                }
+            }
         }
     }
 }
@@ -239,6 +247,13 @@ impl<'a> TypeChecker<'a> {
     fn resolve_type_expr(&mut self, ty: &TypeExpr) -> TypeId {
         match ty {
             TypeExpr::Unit { .. } => self.types.unit,
+            TypeExpr::Ref { mutable, inner, .. } => {
+                let ity = self.resolve_type_expr(inner);
+                self.types.alloc(Type::Ref {
+                    mutable: *mutable,
+                    inner: ity,
+                })
+            }
             TypeExpr::Array { elem, .. } => {
                 let ety = self.resolve_type_expr(elem);
                 self.types.alloc(Type::Array(ety))
@@ -783,6 +798,79 @@ impl<'a> TypeChecker<'a> {
                                 self.types.error
                             }
                         }
+                        UnaryOp::Ref => {
+                            if ity == self.types.error {
+                                self.types.error
+                            } else if self.root_var_def(inner).is_none() {
+                                self.diags.push(Diagnostic::error(
+                                    "E0309",
+                                    "cannot take reference of a temporary expression",
+                                    expr.span,
+                                ));
+                                self.types.error
+                            } else {
+                                self.types.alloc(Type::Ref {
+                                    mutable: false,
+                                    inner: ity,
+                                })
+                            }
+                        }
+                        UnaryOp::RefMut => {
+                            if ity == self.types.error {
+                                self.types.error
+                            } else {
+                                let can_mut = match &inner.kind {
+                                    ExprKind::Unary {
+                                        op: UnaryOp::Deref,
+                                        expr: p,
+                                    } => {
+                                        matches!(
+                                            self.node_types.get(&p.id).map(|t| self.types.get(*t)),
+                                            Some(Type::Ref { mutable: true, .. })
+                                        )
+                                    }
+                                    _ => self.root_var_def(inner).is_some_and(|did| {
+                                        matches!(
+                                            self.resolution.def(did).kind,
+                                            DefKind::Local { mutable: true }
+                                                | DefKind::Param {
+                                                    mode: ParamMode::Mut
+                                                }
+                                        )
+                                    }),
+                                };
+                                if !can_mut {
+                                    self.diags.push(Diagnostic::error(
+                                        "E0384",
+                                        "cannot borrow immutable value as mutable",
+                                        expr.span,
+                                    ));
+                                    self.types.error
+                                } else {
+                                    self.types.alloc(Type::Ref {
+                                        mutable: true,
+                                        inner: ity,
+                                    })
+                                }
+                            }
+                        }
+                        UnaryOp::Deref => {
+                            if ity == self.types.error {
+                                self.types.error
+                            } else if let Type::Ref {
+                                inner: target_ty, ..
+                            } = self.types.get(ity).clone()
+                            {
+                                target_ty
+                            } else {
+                                self.diags.push(Diagnostic::error(
+                                    "E0308",
+                                    format!("cannot dereference type `{}`", self.fmt_ty(ity)),
+                                    expr.span,
+                                ));
+                                self.types.error
+                            }
+                        }
                     }
                 }
             }
@@ -1023,7 +1111,10 @@ impl<'a> TypeChecker<'a> {
             }
         }
 
-        let obj_ty = self.check_expr(object);
+        let mut obj_ty = self.check_expr(object);
+        while let Type::Ref { inner, .. } = self.types.get(obj_ty).clone() {
+            obj_ty = inner;
+        }
         if obj_ty == self.types.error {
             return self.types.error;
         }
@@ -1456,47 +1547,76 @@ impl<'a> TypeChecker<'a> {
         let vty = self.check_expr(value);
         let tty = self.check_expr(target);
 
-        let Some(def_id) = self.root_var_def(target) else {
-            self.diags.push(Diagnostic::error(
-                "E0309",
-                "invalid assignment target",
-                target.span,
-            ));
-            return self.types.unit;
-        };
-
-        let def_info = self.resolution.def(def_id);
-        match def_info.kind {
-            DefKind::Local { mutable: true } => {}
-            DefKind::Local { mutable: false } => {
-                let name = self.interner.resolve(def_info.name);
-                self.diags.push(
-                    Diagnostic::error(
-                        "E0384",
-                        format!("cannot assign to immutable variable `{}`", name),
-                        target.span,
-                    )
-                    .with_note(def_info.span, "declared as immutable here")
-                    .with_help(format!("consider declaring it as `mut {}`", name)),
-                );
+        if let ExprKind::Unary {
+            op: UnaryOp::Deref,
+            expr: ptr_expr,
+        } = &target.kind
+        {
+            if let Some(&pty) = self.node_types.get(&ptr_expr.id) {
+                match self.types.get(pty) {
+                    Type::Ref { mutable: true, .. } | Type::Error => {}
+                    Type::Ref { mutable: false, .. } => {
+                        self.diags.push(Diagnostic::error(
+                            "E0384",
+                            format!(
+                                "cannot assign through immutable reference `{}`",
+                                self.fmt_ty(pty)
+                            ),
+                            target.span,
+                        ));
+                    }
+                    _ => {
+                        self.diags.push(Diagnostic::error(
+                            "E0309",
+                            "invalid assignment target",
+                            target.span,
+                        ));
+                    }
+                }
             }
-            DefKind::Param {
-                mode: ParamMode::Mut,
-            } => {}
-            DefKind::Param { .. } => {
-                let name = self.interner.resolve(def_info.name);
-                self.diags.push(Diagnostic::error(
-                    "E0384",
-                    format!("cannot assign to immutable parameter `{}`", name),
-                    target.span,
-                ));
-            }
-            _ => {
+        } else {
+            let Some(def_id) = self.root_var_def(target) else {
                 self.diags.push(Diagnostic::error(
                     "E0309",
-                    "cannot assign to a function or type",
+                    "invalid assignment target",
                     target.span,
                 ));
+                return self.types.unit;
+            };
+
+            let def_info = self.resolution.def(def_id);
+            match def_info.kind {
+                DefKind::Local { mutable: true } => {}
+                DefKind::Local { mutable: false } => {
+                    let name = self.interner.resolve(def_info.name);
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E0384",
+                            format!("cannot assign to immutable variable `{}`", name),
+                            target.span,
+                        )
+                        .with_note(def_info.span, "declared as immutable here")
+                        .with_help(format!("consider declaring it as `mut {}`", name)),
+                    );
+                }
+                DefKind::Param {
+                    mode: ParamMode::Mut,
+                } => {}
+                DefKind::Param { .. } => {
+                    let name = self.interner.resolve(def_info.name);
+                    self.diags.push(Diagnostic::error(
+                        "E0384",
+                        format!("cannot assign to immutable parameter `{}`", name),
+                        target.span,
+                    ));
+                }
+                _ => {
+                    self.diags.push(Diagnostic::error(
+                        "E0309",
+                        "cannot assign to a function or type",
+                        target.span,
+                    ));
+                }
             }
         }
 
@@ -1827,6 +1947,16 @@ impl<'a> TypeChecker<'a> {
                 }
             }
             (Type::Array(pa), Type::Array(ca)) => self.infer_subst(pa, ca, subst),
+            (
+                Type::Ref {
+                    mutable: pm,
+                    inner: pi,
+                },
+                Type::Ref {
+                    mutable: cm,
+                    inner: ci,
+                },
+            ) if pm == cm => self.infer_subst(pi, ci, subst),
             (Type::Tuple(pas), Type::Tuple(cas)) if pas.len() == cas.len() => {
                 for (p, c) in pas.iter().zip(cas.iter()) {
                     self.infer_subst(*p, *c, subst);
@@ -1874,6 +2004,10 @@ impl<'a> TypeChecker<'a> {
             Type::Array(e) => {
                 let se = self.substitute(e, subst);
                 self.types.alloc(Type::Array(se))
+            }
+            Type::Ref { mutable, inner } => {
+                let si = self.substitute(inner, subst);
+                self.types.alloc(Type::Ref { mutable, inner: si })
             }
             Type::Tuple(es) => {
                 let ses: Vec<TypeId> = es.iter().map(|e| self.substitute(*e, subst)).collect();

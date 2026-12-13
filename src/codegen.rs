@@ -255,6 +255,11 @@ impl<'a> CGen<'a> {
                     .join("_"),
                 self.type_mangle_key(ret)
             ),
+            Type::Ref { mutable, inner } => format!(
+                "rf{}_{}",
+                if mutable { "m" } else { "c" },
+                self.type_mangle_key(inner)
+            ),
             Type::TypeParam(sym) => format!("tp{}", sym.0),
         }
     }
@@ -300,6 +305,7 @@ impl<'a> CGen<'a> {
                 self.ensure_fnptr_def(&cname, &params, ret);
                 cname
             }
+            Type::Ref { inner, .. } => format!("{}*", self.c_type(inner)),
             Type::TypeParam(_) => "int64_t".to_owned(),
         }
     }
@@ -434,6 +440,9 @@ impl<'a> CGen<'a> {
                 subst.entry(sym).or_insert(resolved_conc);
             }
             (Type::Array(p), Type::Array(c)) => self.unify_subst(p, c, subst),
+            (Type::Ref { inner: p, .. }, Type::Ref { inner: c, .. }) => {
+                self.unify_subst(p, c, subst)
+            }
             (Type::Tuple(ps), Type::Tuple(cs)) => {
                 for (p, c) in ps.iter().zip(cs.iter()) {
                     self.unify_subst(*p, *c, subst);
@@ -1020,13 +1029,24 @@ impl<'a> CGen<'a> {
                 }
                 Ok(cur)
             }
-            ExprKind::Unary { op, expr: inner } => {
-                let v = self.emit_expr(inner, out, depth)?;
-                Ok(match op {
-                    UnaryOp::Neg => format!("(-({}))", v),
-                    UnaryOp::Not => format!("(!({}))", v),
-                })
-            }
+            ExprKind::Unary { op, expr: inner } => match op {
+                UnaryOp::Ref | UnaryOp::RefMut => {
+                    let lv = self.emit_lvalue(inner, out, depth)?;
+                    Ok(format!("(&({}))", lv))
+                }
+                UnaryOp::Deref => {
+                    let v = self.emit_expr(inner, out, depth)?;
+                    Ok(format!("(*({}))", v))
+                }
+                UnaryOp::Neg => {
+                    let v = self.emit_expr(inner, out, depth)?;
+                    Ok(format!("(-({}))", v))
+                }
+                UnaryOp::Not => {
+                    let v = self.emit_expr(inner, out, depth)?;
+                    Ok(format!("(!({}))", v))
+                }
+            },
             ExprKind::Binary { op, lhs, rhs } => {
                 let l = self.emit_expr(lhs, out, depth)?;
                 let r = self.emit_expr(rhs, out, depth)?;
@@ -1161,7 +1181,13 @@ impl<'a> CGen<'a> {
                     return Ok(tmp);
                 }
                 let ov = self.emit_expr(object, out, depth)?;
-                Ok(format!("({}).{}", ov, self.sym(*field)))
+                let mut cur_ty = self.tc.node_types[&object.id];
+                let mut deref_expr = format!("({})", ov);
+                while let Type::Ref { inner, .. } = self.effective_type(cur_ty) {
+                    deref_expr = format!("(*{})", deref_expr);
+                    cur_ty = inner;
+                }
+                Ok(format!("{}.{}", deref_expr, self.sym(*field)))
             }
             ExprKind::Call { callee, args } => self.emit_call(expr, callee, args, out, depth),
             ExprKind::Pipe { lhs, rhs } => self.emit_pipe(lhs, rhs, out, depth),
@@ -1382,6 +1408,13 @@ impl<'a> CGen<'a> {
                 } else {
                     Ok(self.var_c_name(def_id))
                 }
+            }
+            ExprKind::Unary {
+                op: UnaryOp::Deref,
+                expr: ptr_expr,
+            } => {
+                let pv = self.emit_expr(ptr_expr, out, depth)?;
+                Ok(format!("(*({}))", pv))
             }
             ExprKind::FieldAccess { object, field, .. } => {
                 let ov = self.emit_lvalue(object, out, depth)?;

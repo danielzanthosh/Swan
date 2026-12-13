@@ -64,6 +64,7 @@ pub enum TokenKind {
     FatArrow, // =>
     PipeGt,   // |>
     Question,
+    Amp, // &
 
     // Delimiters
     LParen,
@@ -101,6 +102,7 @@ impl TokenKind {
                 | TokenKind::AndAnd
                 | TokenKind::OrOr
                 | TokenKind::Bang
+                | TokenKind::Amp
                 | TokenKind::ColonEq
                 | TokenKind::Eq
                 | TokenKind::PlusEq
@@ -452,9 +454,14 @@ impl<'a> Lexer<'a> {
                         self.push_token(TokenKind::Gt, start, self.pos);
                     }
                 }
-                b'&' if self.peek_byte_at(1) == Some(b'&') => {
-                    self.pos += 2;
-                    self.push_token(TokenKind::AndAnd, start, self.pos);
+                b'&' => {
+                    self.pos += 1;
+                    if self.peek_byte() == Some(b'&') {
+                        self.pos += 1;
+                        self.push_token(TokenKind::AndAnd, start, self.pos);
+                    } else {
+                        self.push_token(TokenKind::Amp, start, self.pos);
+                    }
                 }
                 b'|' => {
                     self.pos += 1;

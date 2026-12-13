@@ -790,3 +790,69 @@ main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn references_work_in_both_interpreter_and_native_exe() {
+    let dir = std::env::temp_dir().join("swan_refs_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let swan_src = dir.join("main.swan");
+    std::fs::write(
+        &swan_src,
+        r#"
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+bump(p: &mut Int) {
+    *p += 5
+}
+
+read_x(p: &Point) -> Int {
+    p.x
+}
+
+main() {
+    mut a := 10
+    r1 := &a
+    print(*r1)
+
+    r2 := &mut a
+    *r2 = 20
+    bump(r2)
+    print(a)
+
+    pt := Point { x: 7, y: 9 }
+    pr := &pt
+    print(read_x(pr))
+}
+"#,
+    )
+    .unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interpreter runs references");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("refs_test.exe")
+    } else {
+        dir.join("refs_test")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, true)
+        .expect("native compile references succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert_eq!(native_out, "10\n25\n7\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

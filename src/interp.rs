@@ -38,6 +38,10 @@ pub enum Value {
         body: Box<Expr>,
         env: HashMap<DefId, Value>,
     },
+    Ref {
+        frame_idx: usize,
+        def_id: DefId,
+    },
     Unit,
 }
 
@@ -86,6 +90,16 @@ impl PartialEq for Value {
                 },
             ) => d1 == d2 && v1 == v2 && f1 == f2,
             (Value::Function(a), Value::Function(b)) => a == b,
+            (
+                Value::Ref {
+                    frame_idx: fa,
+                    def_id: da,
+                },
+                Value::Ref {
+                    frame_idx: fb,
+                    def_id: db,
+                },
+            ) => fa == fb && da == db,
             (Value::Unit, Value::Unit) => true,
             _ => false,
         }
@@ -134,6 +148,7 @@ impl fmt::Display for Value {
             Value::Struct { .. } => write!(f, "<struct>"),
             Value::Enum { .. } => write!(f, "<enum>"),
             Value::Function(_) | Value::Closure { .. } => write!(f, "<function>"),
+            Value::Ref { .. } => write!(f, "<ref>"),
             Value::Unit => write!(f, "()"),
         }
     }
@@ -480,6 +495,32 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                 })
             }
             ExprKind::Unary { op, expr: inner } => {
+                match op {
+                    UnaryOp::Ref | UnaryOp::RefMut => {
+                        if let ExprKind::Var(_) = inner.kind
+                            && let Some(&def_id) = self.resolution.node_to_def.get(&inner.id)
+                        {
+                            let frame_idx = self
+                                .frames
+                                .iter()
+                                .rposition(|f| f.contains_key(&def_id))
+                                .unwrap_or(self.frames.len() - 1);
+                            return Ok(Flow::Value(Value::Ref { frame_idx, def_id }));
+                        }
+                        return self.eval_expr(inner);
+                    }
+                    UnaryOp::Deref => {
+                        let val = match self.eval_expr(inner)? {
+                            Flow::Value(v) => v,
+                            other => return Ok(other),
+                        };
+                        let Value::Ref { frame_idx, def_id } = val else {
+                            unreachable!("typechecked deref");
+                        };
+                        return Ok(Flow::Value(self.frames[frame_idx][&def_id].clone()));
+                    }
+                    UnaryOp::Neg | UnaryOp::Not => {}
+                }
                 let val = match self.eval_expr(inner)? {
                     Flow::Value(v) => v,
                     other => return Ok(other),
@@ -587,10 +628,13 @@ impl<'a, 'w> Interpreter<'a, 'w> {
                         fields: Vec::new(),
                     }));
                 }
-                let obj_val = match self.eval_expr(object)? {
+                let mut obj_val = match self.eval_expr(object)? {
                     Flow::Value(v) => v,
                     other => return Ok(other),
                 };
+                while let Value::Ref { frame_idx, def_id } = obj_val {
+                    obj_val = self.frames[frame_idx][&def_id].clone();
+                }
                 match obj_val {
                     Value::Struct { fields, .. } => Ok(Flow::Value(fields[field].clone())),
                     _ => unreachable!("typechecked field access"),
@@ -1071,6 +1115,28 @@ impl<'a, 'w> Interpreter<'a, 'w> {
         rhs_val: Value,
         span: Span,
     ) -> Result<Flow, RuntimeError> {
+        if let ExprKind::Unary {
+            op: UnaryOp::Deref,
+            expr: ptr_expr,
+        } = &target.kind
+        {
+            let ptr_val = match self.eval_expr(ptr_expr)? {
+                Flow::Value(v) => v,
+                other => return Ok(other),
+            };
+            let Value::Ref { frame_idx, def_id } = ptr_val else {
+                unreachable!("typechecked deref assign");
+            };
+            let new_val = if op == AssignOp::Assign {
+                rhs_val
+            } else {
+                let cur_val = self.frames[frame_idx][&def_id].clone();
+                let bin_op = assign_to_binary(op);
+                self.apply_binary(bin_op, cur_val, rhs_val, span)?
+            };
+            self.frames[frame_idx].insert(def_id, new_val);
+            return Ok(Flow::Value(Value::Unit));
+        }
         if let ExprKind::Index {
             target: arr_expr,
             index,

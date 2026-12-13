@@ -44,7 +44,8 @@ impl TypeExpr {
             | TypeExpr::Array { span, .. }
             | TypeExpr::Tuple { span, .. }
             | TypeExpr::Function { span, .. }
-            | TypeExpr::Unit { span } => *span,
+            | TypeExpr::Unit { span }
+            | TypeExpr::Ref { span, .. } => *span,
         }
     }
 }
@@ -438,6 +439,22 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_type_expr(&mut self) -> Option<TypeExpr> {
+        if *self.peek_kind() == TokenKind::Amp {
+            let start = self.bump().span;
+            let mutable = if *self.peek_kind() == TokenKind::Mut {
+                self.bump();
+                true
+            } else {
+                false
+            };
+            let inner = self.parse_type_expr()?;
+            let span = start.merge(inner.span());
+            return Some(TypeExpr::Ref {
+                mutable,
+                inner: Box::new(inner),
+                span,
+            });
+        }
         if *self.peek_kind() == TokenKind::LBracket {
             let start = self.bump().span;
             let elem = self.parse_type_expr()?;
@@ -965,12 +982,22 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_unary(&mut self, allow_struct_lit: bool) -> Option<Expr> {
-        let op = match self.peek_kind() {
-            TokenKind::Bang => UnaryOp::Not,
-            TokenKind::Minus => UnaryOp::Neg,
+        let (start, op) = match self.peek_kind() {
+            TokenKind::Bang => (self.bump().span, UnaryOp::Not),
+            TokenKind::Minus => (self.bump().span, UnaryOp::Neg),
+            TokenKind::Star => (self.bump().span, UnaryOp::Deref),
+            TokenKind::Amp => {
+                let st = self.bump().span;
+                let op = if *self.peek_kind() == TokenKind::Mut {
+                    self.bump();
+                    UnaryOp::RefMut
+                } else {
+                    UnaryOp::Ref
+                };
+                (st, op)
+            }
             _ => return self.parse_postfix(allow_struct_lit),
         };
-        let start = self.bump().span;
         let expr = self.parse_unary(allow_struct_lit)?;
         let span = start.merge(expr.span);
         Some(Expr {

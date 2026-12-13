@@ -1273,6 +1273,7 @@ fn push_type_tokens(ty: &TypeExpr, doc: &AnalyzedDoc, file: &SourceFile, out: &m
             push_type_tokens(ret, doc, file, out);
         }
         TypeExpr::Unit { .. } => {}
+        TypeExpr::Ref { inner, .. } => push_type_tokens(inner, doc, file, out),
     }
 }
 

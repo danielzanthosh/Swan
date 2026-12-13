@@ -145,6 +145,11 @@ pub enum TypeExpr {
     Unit {
         span: Span,
     },
+    Ref {
+        mutable: bool,
+        inner: Box<TypeExpr>,
+        span: Span,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -355,6 +360,9 @@ pub enum Literal {
 pub enum UnaryOp {
     Neg,
     Not,
+    Ref,
+    RefMut,
+    Deref,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

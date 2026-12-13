@@ -317,6 +317,13 @@ impl<'a> Formatter<'a> {
     fn format_type_expr(&mut self, ty: &TypeExpr) {
         match ty {
             TypeExpr::Unit { .. } => self.out.push_str("()"),
+            TypeExpr::Ref { mutable, inner, .. } => {
+                self.out.push('&');
+                if *mutable {
+                    self.out.push_str("mut ");
+                }
+                self.format_type_expr(inner);
+            }
             TypeExpr::Named {
                 name, type_args, ..
             } => {
@@ -465,6 +472,9 @@ impl<'a> Formatter<'a> {
                 match op {
                     UnaryOp::Neg => self.out.push('-'),
                     UnaryOp::Not => self.out.push('!'),
+                    UnaryOp::Ref => self.out.push('&'),
+                    UnaryOp::RefMut => self.out.push_str("&mut "),
+                    UnaryOp::Deref => self.out.push('*'),
                 }
                 self.format_expr(inner, 9);
             }

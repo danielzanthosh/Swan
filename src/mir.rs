@@ -45,6 +45,21 @@ pub enum MirStmt {
     },
     /// Deterministic scope-exit drop for a local variable.
     Drop { def_id: DefId, span: Span },
+    /// Binds a reference variable `ref_def` to `target_def`.
+    BindRef {
+        ref_def: DefId,
+        target_def: DefId,
+        kind: BorrowKind,
+        span: Span,
+    },
+    /// Mutates a variable in place (`x = ...` or `x += ...`).
+    Mutate { def_id: DefId, span: Span },
+    /// Returns a reference or variable that may hold a local borrow.
+    ReturnRef {
+        def_id: DefId,
+        is_direct: bool,
+        span: Span,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -191,12 +206,65 @@ impl<'a> MirBuilder<'a> {
                             span: *span,
                         },
                     );
+                    if let ExprKind::Unary {
+                        op: op @ (UnaryOp::Ref | UnaryOp::RefMut),
+                        expr: inner,
+                    } = &init.kind
+                        && let ExprKind::Var(_) = inner.kind
+                        && let Some(&target_def) = self.resolution.node_to_def.get(&inner.id)
+                    {
+                        self.push_stmt(
+                            bb,
+                            MirStmt::BindRef {
+                                ref_def: dest,
+                                target_def,
+                                kind: if *op == UnaryOp::RefMut {
+                                    BorrowKind::Mut
+                                } else {
+                                    BorrowKind::Shared
+                                },
+                                span: init.span,
+                            },
+                        );
+                    }
                 }
                 bb
             }
             Stmt::Return { value, .. } => {
                 if let Some(e) = value {
                     bb = self.lower_expr(e, bb, true);
+                    match &e.kind {
+                        ExprKind::Unary {
+                            op: UnaryOp::Ref | UnaryOp::RefMut,
+                            expr: inner,
+                        } => {
+                            if let ExprKind::Var(_) = inner.kind
+                                && let Some(&def_id) = self.resolution.node_to_def.get(&inner.id)
+                            {
+                                self.push_stmt(
+                                    bb,
+                                    MirStmt::ReturnRef {
+                                        def_id,
+                                        is_direct: true,
+                                        span: e.span,
+                                    },
+                                );
+                            }
+                        }
+                        ExprKind::Var(_) => {
+                            if let Some(&def_id) = self.resolution.node_to_def.get(&e.id) {
+                                self.push_stmt(
+                                    bb,
+                                    MirStmt::ReturnRef {
+                                        def_id,
+                                        is_direct: false,
+                                        span: e.span,
+                                    },
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 self.set_terminator(bb, Terminator::Return);
                 self.new_block()
@@ -348,19 +416,34 @@ impl<'a> MirBuilder<'a> {
             }
             ExprKind::Assign { op, target, value } => {
                 bb = self.lower_expr(value, bb, true);
-                if *op == AssignOp::Assign
-                    && let ExprKind::Var(_) = target.kind
+                if let ExprKind::Var(_) = target.kind
                     && let Some(&dest) = self.resolution.node_to_def.get(&target.id)
                 {
                     self.push_stmt(
                         bb,
-                        MirStmt::Assign {
-                            dest,
-                            source: None,
+                        MirStmt::Mutate {
+                            def_id: dest,
                             span: expr.span,
                         },
                     );
+                    if *op == AssignOp::Assign {
+                        self.push_stmt(
+                            bb,
+                            MirStmt::Assign {
+                                dest,
+                                source: None,
+                                span: expr.span,
+                            },
+                        );
+                    }
                     return bb;
+                }
+                if let ExprKind::Unary {
+                    op: UnaryOp::Deref,
+                    expr: ptr_expr,
+                } = &target.kind
+                {
+                    return self.lower_expr(ptr_expr, bb, false);
                 }
                 self.lower_expr(target, bb, false)
             }
@@ -441,9 +524,45 @@ impl<'a> MirBuilder<'a> {
                 bb = self.lower_expr(lhs, bb, false);
                 self.lower_expr(rhs, bb, false)
             }
-            ExprKind::Unary { expr: inner, .. } | ExprKind::Try(inner) => {
-                self.lower_expr(inner, bb, is_move)
-            }
+            ExprKind::Unary { op, expr: inner } => match op {
+                UnaryOp::Ref => {
+                    if let ExprKind::Var(_) = inner.kind
+                        && let Some(&def_id) = self.resolution.node_to_def.get(&inner.id)
+                    {
+                        self.push_stmt(
+                            bb,
+                            MirStmt::Borrow {
+                                def_id,
+                                kind: BorrowKind::Shared,
+                                span: expr.span,
+                            },
+                        );
+                        bb
+                    } else {
+                        self.lower_expr(inner, bb, false)
+                    }
+                }
+                UnaryOp::RefMut => {
+                    if let ExprKind::Var(_) = inner.kind
+                        && let Some(&def_id) = self.resolution.node_to_def.get(&inner.id)
+                    {
+                        self.push_stmt(
+                            bb,
+                            MirStmt::Borrow {
+                                def_id,
+                                kind: BorrowKind::Mut,
+                                span: expr.span,
+                            },
+                        );
+                        bb
+                    } else {
+                        self.lower_expr(inner, bb, false)
+                    }
+                }
+                UnaryOp::Deref => self.lower_expr(inner, bb, false),
+                UnaryOp::Neg | UnaryOp::Not => self.lower_expr(inner, bb, is_move),
+            },
+            ExprKind::Try(inner) => self.lower_expr(inner, bb, is_move),
             ExprKind::FieldAccess { object, .. } | ExprKind::TupleIndex { target: object, .. } => {
                 self.lower_expr(object, bb, false)
             }

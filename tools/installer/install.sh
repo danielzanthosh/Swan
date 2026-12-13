@@ -109,6 +109,24 @@ if [ "$NO_EDITORS" -eq 0 ]; then
         code --install-extension "$VSIX_PATH" --force >/dev/null 2>&1 || true
         echo "  [ok] Installed VS Code Swan extension"
     fi
+
+    ZED_SRC="$REPO_ROOT/editors/zed"
+    if [ -d "$ZED_SRC" ]; then
+        for zed_root in \
+            "$HOME/.local/share/zed/extensions/installed" \
+            "$HOME/Library/Application Support/Zed/extensions/installed"
+        do
+            if [ -d "$zed_root" ]; then
+                zed_dst="$zed_root/swan"
+                if [ ! -e "$zed_dst" ]; then
+                    ln -s "$ZED_SRC" "$zed_dst" 2>/dev/null || true
+                    echo "  [ok] Linked Zed Swan extension ($zed_dst)"
+                else
+                    echo "  [ok] Zed Swan extension already present at $zed_dst"
+                fi
+            fi
+        done
+    fi
 fi
 
 echo ""

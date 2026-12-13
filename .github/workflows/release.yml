@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: swan-linux-x86_64.tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: swan-macos-arm64.tar.gz
+          - os: macos-13
+            target: x86_64-apple-darwin
+            archive: swan-macos-x86_64.tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: swan-windows-x86_64.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build release binaries
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Package Unix archive
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist/swan/bin
+          cp "target/${{ matrix.target }}/release/swan" dist/swan/bin/
+          cp "target/${{ matrix.target }}/release/swanc" dist/swan/bin/
+          cp tools/installer/install.sh tools/installer/uninstall.sh dist/swan/
+          cp editors/vscode/swan-language-0.1.0.vsix dist/swan/
+          tar -C dist -czf "${{ matrix.archive }}" swan
+      - name: Package Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\swan\bin | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\swan.exe" dist\swan\bin\
+          Copy-Item "target\${{ matrix.target }}\release\swanc.exe" dist\swan\bin\
+          Copy-Item tools\installer\install.ps1, tools\installer\uninstall.ps1 dist\swan\
+          Copy-Item editors\vscode\swan-language-0.1.0.vsix dist\swan\
+          Compress-Archive -Path dist\swan -DestinationPath "${{ matrix.archive }}" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: ${{ matrix.archive }}
+
+  publish-release:
+    needs: build-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

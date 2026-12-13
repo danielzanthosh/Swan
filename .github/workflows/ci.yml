@@ -31,3 +31,19 @@ jobs:
           cargo run -- run examples/structs_enums.swan
           cargo run -- run examples/collections_and_errors.swan
           cargo run -- run tools/swan-book/src/main.swan
+      - name: Test Unix installer (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          sh tools/installer/install.sh --help
+          sh tools/installer/install.sh --prefix "$RUNNER_TEMP/swan_inst" --no-path --no-editors
+          "$RUNNER_TEMP/swan_inst/bin/swan" --version
+          "$RUNNER_TEMP/swan_inst/bin/swanc" --version
+          sh tools/installer/uninstall.sh
+      - name: Test Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\tools\installer\install.ps1 -Help
+          .\tools\installer\install.ps1 -Prefix "$env:RUNNER_TEMP\swan_inst" -NoPath -NoEditors
+          & "$env:RUNNER_TEMP\swan_inst\bin\swan.exe" --version
+          & "$env:RUNNER_TEMP\swan_inst\bin\swanc.exe" --version

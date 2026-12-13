@@ -146,6 +146,12 @@ const IO_FNS: &[StdFnSig] = &[
         params: &[StdType::String],
         ret: StdType::Unit,
     },
+    StdFnSig {
+        module: "io",
+        name: "write",
+        params: &[StdType::String],
+        ret: StdType::Unit,
+    },
 ];
 
 const FS_FNS: &[StdFnSig] = &[

@@ -824,7 +824,7 @@ impl<'a, 'w> Interpreter<'a, 'w> {
     }
 
     fn eval_std_builtin(
-        &self,
+        &mut self,
         sig: &StdFnSig,
         args: Vec<Value>,
         span: Span,
@@ -943,6 +943,20 @@ impl<'a, 'w> Interpreter<'a, 'w> {
             ("io", "eprint") => match &args[0] {
                 Value::String(s) => {
                     eprintln!("{}", s);
+                    Ok(Value::Unit)
+                }
+                _ => unreachable!(),
+            },
+            ("io", "write") => match &args[0] {
+                Value::String(s) => {
+                    write!(self.output, "{}", s).map_err(|e| RuntimeError {
+                        message: format!("I/O error in std.io.write: {}", e),
+                        span,
+                    })?;
+                    self.output.flush().map_err(|e| RuntimeError {
+                        message: format!("I/O error in std.io.write: {}", e),
+                        span,
+                    })?;
                     Ok(Value::Unit)
                 }
                 _ => unreachable!(),

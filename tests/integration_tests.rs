@@ -710,3 +710,83 @@ main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn generics_closures_and_io_write_native_match_interpreter() {
+    let dir = std::env::temp_dir().join("swan_gen_clos_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let swan_src = dir.join("main.swan");
+    std::fs::write(
+        &swan_src,
+        r#"
+import std.io
+
+enum Choice<T> {
+    Pick(T),
+    Empty,
+}
+
+id<T>(own x: T) -> T {
+    x
+}
+
+first<T>(xs: [T]) -> T {
+    xs[0]
+}
+
+apply(f: (Int) -> Int, x: Int) -> Int {
+    f(x)
+}
+
+times_ten(n: Int) -> Int {
+    n * 10
+}
+
+main() {
+    io.write("res=")
+    print(id(7))
+    print(id("ok"))
+    print(first([11, 22, 33]))
+
+    c := Choice.Pick(55)
+    match c {
+        Choice.Pick(v) => print(v),
+        Choice.Empty => print(0),
+    }
+
+    factor := 3
+    mul := (x: Int) => x * factor
+    print(apply(mul, 4))
+    print(apply(times_ten, 6))
+    print(5 |> ((n: Int) => n + 2))
+}
+"#,
+    )
+    .unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interpreter runs generics+closures");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("gen_clos.exe")
+    } else {
+        dir.join("gen_clos")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, true)
+        .expect("native compile generics+closures succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert_eq!(native_out, "res=7\nok\n11\n55\n12\n60\n7\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

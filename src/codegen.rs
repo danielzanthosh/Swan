@@ -150,8 +150,12 @@ fn emit_c(
         interner,
         main_sym,
         tmp_counter: 0,
+        trampoline_counter: 0,
         mut_params: HashSet::new(),
         emitted_types: HashSet::new(),
+        emitted_mono_fns: HashSet::new(),
+        fn_asts: HashMap::new(),
+        current_subst: HashMap::new(),
         type_defs: String::new(),
         fn_decls: String::new(),
         fn_defs: String::new(),
@@ -167,8 +171,12 @@ struct CGen<'a> {
     interner: &'a StringInterner,
     main_sym: Symbol,
     tmp_counter: usize,
+    trampoline_counter: usize,
     mut_params: HashSet<DefId>,
     emitted_types: HashSet<String>,
+    emitted_mono_fns: HashSet<String>,
+    fn_asts: HashMap<DefId, &'a FnDecl>,
+    current_subst: HashMap<Symbol, TypeId>,
     type_defs: String,
     fn_decls: String,
     fn_defs: String,
@@ -181,12 +189,78 @@ impl<'a> CGen<'a> {
         format!("_sw_t{}", id)
     }
 
+    fn next_tramp(&mut self) -> usize {
+        let id = self.trampoline_counter;
+        self.trampoline_counter += 1;
+        id
+    }
+
     fn sym(&self, s: Symbol) -> &str {
         self.interner.resolve(s)
     }
 
+    fn resolve_ty_id(&self, ty_id: TypeId) -> TypeId {
+        let mut cur = ty_id;
+        for _ in 0..16 {
+            if let Type::TypeParam(sym) = self.tc.types.get(cur)
+                && let Some(&rep) = self.current_subst.get(sym)
+                && rep != cur
+            {
+                cur = rep;
+                continue;
+            }
+            break;
+        }
+        cur
+    }
+
+    fn effective_type(&self, ty_id: TypeId) -> Type {
+        self.tc.types.get(self.resolve_ty_id(ty_id)).clone()
+    }
+
+    fn type_mangle_key(&self, ty_id: TypeId) -> String {
+        match self.effective_type(ty_id) {
+            Type::Int => "I".to_owned(),
+            Type::Float => "F".to_owned(),
+            Type::Bool => "B".to_owned(),
+            Type::Char => "C".to_owned(),
+            Type::String => "S".to_owned(),
+            Type::Unit | Type::Never | Type::Error => "U".to_owned(),
+            Type::Range => "R".to_owned(),
+            Type::Struct(d) => format!("st{}", d.0),
+            Type::Enum(d) => format!("en{}", d.0),
+            Type::Array(elem) => format!("ar_{}", self.type_mangle_key(elem)),
+            Type::Tuple(elems) => format!(
+                "tu_{}_",
+                elems
+                    .iter()
+                    .map(|e| self.type_mangle_key(*e))
+                    .collect::<Vec<_>>()
+                    .join("_")
+            ),
+            Type::Applied { base, args } => format!(
+                "ap{}_{}_",
+                base.0,
+                args.iter()
+                    .map(|a| self.type_mangle_key(*a))
+                    .collect::<Vec<_>>()
+                    .join("_")
+            ),
+            Type::Function { params, ret } => format!(
+                "fn_{}_r_{}",
+                params
+                    .iter()
+                    .map(|p| self.type_mangle_key(*p))
+                    .collect::<Vec<_>>()
+                    .join("_"),
+                self.type_mangle_key(ret)
+            ),
+            Type::TypeParam(sym) => format!("tp{}", sym.0),
+        }
+    }
+
     fn c_type(&mut self, ty_id: TypeId) -> String {
-        match self.tc.types.get(ty_id).clone() {
+        match self.effective_type(ty_id) {
             Type::Int => "int64_t".to_owned(),
             Type::Float => "double".to_owned(),
             Type::Bool => "bool".to_owned(),
@@ -197,37 +271,86 @@ impl<'a> CGen<'a> {
             Type::Struct(def_id) => format!("swan_struct_{}", def_id.0),
             Type::Enum(def_id) => format!("swan_enum_{}", def_id.0),
             Type::Applied { base, args } => {
-                let cname = format!(
-                    "swan_app_{}_{}",
-                    base.0,
-                    args.iter()
-                        .map(|a| a.0.to_string())
-                        .collect::<Vec<_>>()
-                        .join("_")
-                );
-                self.ensure_applied_enum_def(&cname, base, &args);
+                let keys: Vec<String> = args.iter().map(|a| self.type_mangle_key(*a)).collect();
+                let cname = format!("swan_app_{}_{}", base.0, keys.join("_"));
+                let resolved_args: Vec<TypeId> =
+                    args.iter().map(|a| self.resolve_ty_id(*a)).collect();
+                if self.tc.struct_fields.contains_key(&base) {
+                    self.ensure_applied_struct_def(&cname, base, &resolved_args);
+                } else {
+                    self.ensure_applied_enum_def(&cname, base, &resolved_args);
+                }
                 cname
             }
             Type::Array(elem) => {
-                let cname = format!("swan_arr_{}", elem.0);
+                let cname = format!("swan_arr_{}", self.type_mangle_key(elem));
                 self.ensure_array_def(&cname, elem);
                 cname
             }
             Type::Tuple(elems) => {
-                let cname = format!(
-                    "swan_tup_{}",
-                    elems
-                        .iter()
-                        .map(|e| e.0.to_string())
-                        .collect::<Vec<_>>()
-                        .join("_")
-                );
+                let keys: Vec<String> = elems.iter().map(|e| self.type_mangle_key(*e)).collect();
+                let cname = format!("swan_tup_{}", keys.join("_"));
                 self.ensure_tuple_def(&cname, &elems);
                 cname
             }
-            Type::Function { .. } => "void*".to_owned(),
+            Type::Function { params, ret } => {
+                let pkeys: Vec<String> = params.iter().map(|p| self.type_mangle_key(*p)).collect();
+                let rkey = self.type_mangle_key(ret);
+                let cname = format!("swan_fnptr_{}_{}", pkeys.join("_"), rkey);
+                self.ensure_fnptr_def(&cname, &params, ret);
+                cname
+            }
             Type::TypeParam(_) => "int64_t".to_owned(),
         }
+    }
+
+    fn ensure_fnptr_def(&mut self, cname: &str, params: &[TypeId], ret: TypeId) {
+        if !self.emitted_types.insert(cname.to_owned()) {
+            return;
+        }
+        let ret_c = self.c_type(ret);
+        let mut p_cs = vec!["void*".to_owned()];
+        for p in params {
+            p_cs.push(self.c_type(*p));
+        }
+        let _ = writeln!(
+            self.type_defs,
+            "typedef struct {{ {} (*fn)({}); void* env; }} {};",
+            ret_c,
+            p_cs.join(", "),
+            cname
+        );
+    }
+
+    fn ensure_applied_struct_def(&mut self, cname: &str, base: DefId, args: &[TypeId]) {
+        if !self.emitted_types.insert(cname.to_owned()) {
+            return;
+        }
+        let prev_subst = self.current_subst.clone();
+        let mut subst = HashMap::new();
+        if let Some(gps) = self.tc.generic_params.get(&base) {
+            for (gp, arg) in gps.iter().zip(args.iter()) {
+                subst.insert(*gp, *arg);
+            }
+        }
+        self.current_subst = subst;
+        let fields = self
+            .tc
+            .struct_fields
+            .get(&base)
+            .cloned()
+            .unwrap_or_default();
+        let mut fstr = String::new();
+        if fields.is_empty() {
+            fstr.push_str("char _empty; ");
+        } else {
+            for (fname, fty) in fields {
+                let fc = self.c_type(fty);
+                let _ = write!(fstr, "{} {}; ", fc, self.sym(fname));
+            }
+        }
+        self.current_subst = prev_subst;
+        let _ = writeln!(self.type_defs, "typedef struct {{ {}}} {};", fstr, cname);
     }
 
     fn ensure_array_def(&mut self, cname: &str, elem: TypeId) {
@@ -268,12 +391,14 @@ impl<'a> CGen<'a> {
         if !self.emitted_types.insert(cname.to_owned()) {
             return;
         }
+        let prev_subst = self.current_subst.clone();
         let mut subst = HashMap::new();
         if let Some(gps) = self.tc.generic_params.get(&base) {
             for (gp, arg) in gps.iter().zip(args.iter()) {
                 subst.insert(*gp, *arg);
             }
         }
+        self.current_subst = subst;
         let variants = self
             .tc
             .enum_variants
@@ -285,13 +410,13 @@ impl<'a> CGen<'a> {
             if !ftys.is_empty() {
                 let mut inner = String::new();
                 for (fidx, fty) in ftys.iter().enumerate() {
-                    let sub_ty = self.subst_ty(*fty, &subst);
-                    let fc = self.c_type(sub_ty);
+                    let fc = self.c_type(*fty);
                     let _ = write!(inner, "{} f{}; ", fc, fidx);
                 }
                 let _ = write!(union_fields, " struct {{ {}}} v{};", inner, vidx);
             }
         }
+        self.current_subst = prev_subst;
         let _ = writeln!(
             self.type_defs,
             "typedef struct {{ int tag; union {{ {} }} data; }} {};",
@@ -299,11 +424,88 @@ impl<'a> CGen<'a> {
         );
     }
 
-    fn subst_ty(&self, ty: TypeId, subst: &HashMap<Symbol, TypeId>) -> TypeId {
-        match self.tc.types.get(ty) {
-            Type::TypeParam(sym) => subst.get(sym).copied().unwrap_or(ty),
-            _ => ty,
+    fn unify_subst(&self, pat: TypeId, concrete: TypeId, subst: &mut HashMap<Symbol, TypeId>) {
+        let resolved_conc = self.resolve_ty_id(concrete);
+        match (
+            self.tc.types.get(pat).clone(),
+            self.tc.types.get(resolved_conc).clone(),
+        ) {
+            (Type::TypeParam(sym), _) => {
+                subst.entry(sym).or_insert(resolved_conc);
+            }
+            (Type::Array(p), Type::Array(c)) => self.unify_subst(p, c, subst),
+            (Type::Tuple(ps), Type::Tuple(cs)) => {
+                for (p, c) in ps.iter().zip(cs.iter()) {
+                    self.unify_subst(*p, *c, subst);
+                }
+            }
+            (Type::Applied { base: b1, args: a1 }, Type::Applied { base: b2, args: a2 })
+                if b1 == b2 =>
+            {
+                for (p, c) in a1.iter().zip(a2.iter()) {
+                    self.unify_subst(*p, *c, subst);
+                }
+            }
+            (
+                Type::Function {
+                    params: p1,
+                    ret: r1,
+                },
+                Type::Function {
+                    params: p2,
+                    ret: r2,
+                },
+            ) => {
+                for (p, c) in p1.iter().zip(p2.iter()) {
+                    self.unify_subst(*p, *c, subst);
+                }
+                self.unify_subst(r1, r2, subst);
+            }
+            _ => {}
         }
+    }
+
+    fn ensure_mono_fn(
+        &mut self,
+        def_id: DefId,
+        subst: &HashMap<Symbol, TypeId>,
+    ) -> Result<String, String> {
+        let gps = self
+            .tc
+            .generic_params
+            .get(&def_id)
+            .cloned()
+            .unwrap_or_default();
+        if gps.is_empty() && subst.is_empty() {
+            return Ok(self.fn_c_name(def_id));
+        }
+        let prev_subst = std::mem::replace(&mut self.current_subst, subst.clone());
+        let suffix: Vec<String> = if gps.is_empty() {
+            let mut keys: Vec<_> = subst.iter().collect();
+            keys.sort_by_key(|(s, _)| s.0);
+            keys.into_iter()
+                .map(|(_, t)| self.type_mangle_key(*t))
+                .collect()
+        } else {
+            gps.iter()
+                .map(|g| {
+                    subst
+                        .get(g)
+                        .map(|t| self.type_mangle_key(*t))
+                        .unwrap_or_else(|| "I".to_owned())
+                })
+                .collect()
+        };
+        let cname = format!("swan_fn_{}_{}", def_id.0, suffix.join("_"));
+        if self.emitted_mono_fns.insert(cname.clone()) {
+            let prev_mut = std::mem::take(&mut self.mut_params);
+            if let Some(&f) = self.fn_asts.get(&def_id) {
+                self.emit_fn_named(f, &cname)?;
+            }
+            self.mut_params = prev_mut;
+        }
+        self.current_subst = prev_subst;
+        Ok(cname)
     }
 
     fn fn_c_name(&self, def_id: DefId) -> String {
@@ -314,7 +516,7 @@ impl<'a> CGen<'a> {
         format!("_sw_v{}", def_id.0)
     }
 
-    fn generate(&mut self, program: &Program) -> Result<(), String> {
+    fn generate(&mut self, program: &'a Program) -> Result<(), String> {
         self.out.push_str(
             "#include <stdio.h>\n\
              #include <stdlib.h>\n\
@@ -403,19 +605,44 @@ impl<'a> CGen<'a> {
                  return buf;\n\
              }\n\
              static inline swan_unit_t swan_std_io_eprint(const char* s) { fprintf(stderr, \"%s\\n\", s); return SWAN_UNIT; }\n\
+             static inline swan_unit_t swan_std_io_write(const char* s) { fputs(s, stdout); fflush(stdout); return SWAN_UNIT; }\n\
              static inline bool swan_std_fs_exists(const char* p) { FILE* f = fopen(p, \"rb\"); if (f) { fclose(f); return true; } return false; }\n\n",
         );
 
-        // Emit user structs and enums
+        // Register function ASTs and emit non-generic user structs and enums
         for item in &program.items {
             match item {
                 Item::Struct(s) => self.emit_struct_def(s),
                 Item::Enum(e) => self.emit_enum_def(e),
-                _ => {}
+                Item::Function(f) => {
+                    self.fn_asts.insert(self.resolution.node_to_def[&f.id], f);
+                }
+                Item::Impl(imp) => {
+                    for m in &imp.methods {
+                        self.fn_asts.insert(self.resolution.node_to_def[&m.id], m);
+                    }
+                }
+                Item::Import(imp) => {
+                    for sub in &imp.items {
+                        match sub {
+                            Item::Struct(s) => self.emit_struct_def(s),
+                            Item::Enum(e) => self.emit_enum_def(e),
+                            Item::Function(f) => {
+                                self.fn_asts.insert(self.resolution.node_to_def[&f.id], f);
+                            }
+                            Item::Impl(im) => {
+                                for m in &im.methods {
+                                    self.fn_asts.insert(self.resolution.node_to_def[&m.id], m);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
             }
         }
 
-        // Emit function prototypes and bodies
+        // Emit non-generic function prototypes and bodies (generic ones are monomorphized on demand)
         for item in &program.items {
             match item {
                 Item::Function(f) => {
@@ -425,8 +652,18 @@ impl<'a> CGen<'a> {
                 }
                 Item::Impl(imp) => {
                     let target_def = self.resolution.node_to_def[&imp.id];
-                    for m in &imp.methods {
-                        self.emit_fn(m, Some(target_def))?;
+                    let target_is_generic = !self
+                        .tc
+                        .generic_params
+                        .get(&target_def)
+                        .map(|g| g.is_empty())
+                        .unwrap_or(true);
+                    if !target_is_generic {
+                        for m in &imp.methods {
+                            if m.generic_params.is_empty() {
+                                self.emit_fn(m, Some(target_def))?;
+                            }
+                        }
                     }
                 }
                 Item::Import(imp) => {
@@ -521,12 +758,17 @@ impl<'a> CGen<'a> {
 
     fn emit_fn(&mut self, f: &FnDecl, _self_type: Option<DefId>) -> Result<(), String> {
         let fn_def = self.resolution.node_to_def[&f.id];
+        let cname = self.fn_c_name(fn_def);
+        self.emit_fn_named(f, &cname)
+    }
+
+    fn emit_fn_named(&mut self, f: &FnDecl, cname: &str) -> Result<(), String> {
+        let fn_def = self.resolution.node_to_def[&f.id];
         let fn_ty = self.tc.def_types[&fn_def];
         let Type::Function { params: ptys, ret } = self.tc.types.get(fn_ty).clone() else {
             return Ok(());
         };
         let ret_c = self.c_type(ret);
-        let cname = self.fn_c_name(fn_def);
 
         let mut sig_params = Vec::new();
         self.mut_params.clear();
@@ -555,7 +797,8 @@ impl<'a> CGen<'a> {
         let mut body_out = String::new();
         let _ = writeln!(body_out, "{} {{", sig);
         let tail_expr = self.emit_block(&f.body, &mut body_out, 1)?;
-        if ret != self.tc.types.unit && ret != self.tc.types.never {
+        let resolved_ret = self.resolve_ty_id(ret);
+        if resolved_ret != self.tc.types.unit && resolved_ret != self.tc.types.never {
             if let Some(val) = tail_expr {
                 let _ = writeln!(body_out, "    return {};", val);
             }
@@ -705,6 +948,43 @@ impl<'a> CGen<'a> {
                     let _ = writeln!(out, "{}{} {} = {{ .tag = {} }};", ind, cty, tmp, tag);
                     return Ok(tmp);
                 }
+                if info.kind == DefKind::Function {
+                    let fn_ty = self.tc.node_types[&expr.id];
+                    let fnptr_c = self.c_type(fn_ty);
+                    if let Type::Function { params: ptys, ret } = self.effective_type(fn_ty) {
+                        let mut fn_subst = HashMap::new();
+                        if let Some(&gen_ty) = self.tc.def_types.get(&def_id) {
+                            self.unify_subst(gen_ty, fn_ty, &mut fn_subst);
+                        }
+                        let target_fn = self.ensure_mono_fn(def_id, &fn_subst)?;
+                        let tid = self.next_tramp();
+                        let tname = format!("swan_tramp_{}", tid);
+                        let ret_c = self.c_type(ret);
+                        let mut sig_params = vec!["void* _env".to_owned()];
+                        let mut call_args = Vec::new();
+                        for (i, pty) in ptys.iter().enumerate() {
+                            let pc = self.c_type(*pty);
+                            sig_params.push(format!("{} _p{}", pc, i));
+                            call_args.push(format!("_p{}", i));
+                        }
+                        let sig = format!("static {} {}({})", ret_c, tname, sig_params.join(", "));
+                        let _ = writeln!(self.fn_decls, "{};", sig);
+                        let _ = writeln!(
+                            self.fn_defs,
+                            "{} {{ (void)_env; return {}({}); }}",
+                            sig,
+                            target_fn,
+                            call_args.join(", ")
+                        );
+                        let tmp = self.next_tmp();
+                        let _ = writeln!(
+                            out,
+                            "{}{} {} = {{ .fn = {}, .env = NULL }};",
+                            ind, fnptr_c, tmp, tname
+                        );
+                        return Ok(tmp);
+                    }
+                }
                 if self.mut_params.contains(&def_id) {
                     Ok(format!("(*{})", self.var_c_name(def_id)))
                 } else {
@@ -719,7 +999,7 @@ impl<'a> CGen<'a> {
                         InterpPart::Expr(e) => {
                             let val = self.emit_expr(e, out, depth)?;
                             let ety = self.tc.node_types[&e.id];
-                            match self.tc.types.get(ety) {
+                            match self.effective_type(ety) {
                                 Type::Int => format!("swan_fmt_int({})", val),
                                 Type::Float => format!("swan_fmt_float({})", val),
                                 Type::Bool => format!("swan_fmt_bool({})", val),
@@ -793,11 +1073,7 @@ impl<'a> CGen<'a> {
             }
             ExprKind::Assign { op, target, value } => {
                 let val = self.emit_expr(value, out, depth)?;
-                if let ExprKind::Index {
-                    target: arr,
-                    index,
-                } = &target.kind
-                {
+                if let ExprKind::Index { target: arr, index } = &target.kind {
                     let arr_lval = self.emit_lvalue(arr, out, depth)?;
                     let idx_v = self.emit_expr(index, out, depth)?;
                     let _ = writeln!(
@@ -959,20 +1235,21 @@ impl<'a> CGen<'a> {
                 let tmp = self.next_tmp();
                 let _ = writeln!(out, "{}{} {} = {};", ind, inner_cty, tmp, iv);
                 // Ok / Some is tag 0 or variant index; check variant index for Err / None
-                let (ok_tag, err_tag) = if let Type::Applied { base, .. } = self.tc.types.get(inner_ty) {
-                    let vars = &self.tc.enum_variants[base];
-                    let ok = vars
-                        .iter()
-                        .position(|(n, _, _)| matches!(self.sym(*n), "Ok" | "Some"))
-                        .unwrap_or(0);
-                    let err = vars
-                        .iter()
-                        .position(|(n, _, _)| matches!(self.sym(*n), "Err" | "None"))
-                        .unwrap_or(1);
-                    (ok, err)
-                } else {
-                    (0, 1)
-                };
+                let (ok_tag, err_tag) =
+                    if let Type::Applied { base, .. } = self.tc.types.get(inner_ty) {
+                        let vars = &self.tc.enum_variants[base];
+                        let ok = vars
+                            .iter()
+                            .position(|(n, _, _)| matches!(self.sym(*n), "Ok" | "Some"))
+                            .unwrap_or(0);
+                        let err = vars
+                            .iter()
+                            .position(|(n, _, _)| matches!(self.sym(*n), "Err" | "None"))
+                            .unwrap_or(1);
+                        (ok, err)
+                    } else {
+                        (0, 1)
+                    };
                 let _ = writeln!(
                     out,
                     "{}if ({}.tag == {}) {{ return {}; }}",
@@ -989,7 +1266,105 @@ impl<'a> CGen<'a> {
                     Ok("SWAN_UNIT".to_owned())
                 }
             }
-            ExprKind::Closure { .. } => Err("error: closures are not yet supported by native C codegen; use `swan run` interpreter\n".to_owned()),
+            ExprKind::Closure { params, body } => {
+                let clos_ty = self.tc.node_types[&expr.id];
+                let fnptr_c = self.c_type(clos_ty);
+                let Type::Function { params: ptys, ret } = self.effective_type(clos_ty) else {
+                    return Err("error: closure does not have function type\n".to_owned());
+                };
+                let captures = self.collect_closure_captures(params, body);
+                let cid = self.next_tramp();
+                let fn_name = format!("swan_clos_fn_{}", cid);
+                let env_name = format!("swan_clos_env_{}", cid);
+
+                if !captures.is_empty() {
+                    let mut env_fields = String::new();
+                    for (idx, cap_def) in captures.iter().enumerate() {
+                        let cap_ty = self.tc.def_types[cap_def];
+                        let cap_c = self.c_type(cap_ty);
+                        let _ = write!(env_fields, "{} f{}; ", cap_c, idx);
+                    }
+                    let _ = writeln!(
+                        self.type_defs,
+                        "typedef struct {{ {}}} {};",
+                        env_fields, env_name
+                    );
+                }
+
+                let ret_c = self.c_type(ret);
+                let mut sig_params = vec!["void* _raw_env".to_owned()];
+                for (p, pty) in params.iter().zip(ptys.iter()) {
+                    let pdef = self.resolution.node_to_def[&p.id];
+                    let pc = self.c_type(*pty);
+                    sig_params.push(format!("{} {}", pc, self.var_c_name(pdef)));
+                }
+                let sig = format!("static {} {}({})", ret_c, fn_name, sig_params.join(", "));
+                let _ = writeln!(self.fn_decls, "{};", sig);
+
+                let prev_mut = std::mem::take(&mut self.mut_params);
+                let mut body_out = String::new();
+                let _ = writeln!(body_out, "{} {{", sig);
+                if captures.is_empty() {
+                    let _ = writeln!(body_out, "    (void)_raw_env;");
+                } else {
+                    let _ = writeln!(
+                        body_out,
+                        "    {}* _env = ({}*)_raw_env;",
+                        env_name, env_name
+                    );
+                    for (idx, cap_def) in captures.iter().enumerate() {
+                        let cap_ty = self.tc.def_types[cap_def];
+                        let cap_c = self.c_type(cap_ty);
+                        let _ = writeln!(
+                            body_out,
+                            "    {} {} = _env->f{};",
+                            cap_c,
+                            self.var_c_name(*cap_def),
+                            idx
+                        );
+                    }
+                }
+                let bval = self.emit_expr(body, &mut body_out, 1)?;
+                let resolved_ret = self.resolve_ty_id(ret);
+                if resolved_ret != self.tc.types.unit && resolved_ret != self.tc.types.never {
+                    let _ = writeln!(body_out, "    return {};", bval);
+                } else {
+                    let _ = writeln!(body_out, "    return SWAN_UNIT;");
+                }
+                let _ = writeln!(body_out, "}}");
+                self.fn_defs.push_str(&body_out);
+                self.mut_params = prev_mut;
+
+                let tmp = self.next_tmp();
+                if captures.is_empty() {
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {{ .fn = {}, .env = NULL }};",
+                        ind, fnptr_c, tmp, fn_name
+                    );
+                } else {
+                    let env_tmp = self.next_tmp();
+                    let _ = writeln!(
+                        out,
+                        "{}{}* {} = ({}*)malloc(sizeof({}));",
+                        ind, env_name, env_tmp, env_name, env_name
+                    );
+                    for (idx, cap_def) in captures.iter().enumerate() {
+                        let cap_expr = if self.mut_params.contains(cap_def) {
+                            format!("(*{})", self.var_c_name(*cap_def))
+                        } else {
+                            self.var_c_name(*cap_def)
+                        };
+                        let _ = writeln!(out, "{}{}->f{} = {};", ind, env_tmp, idx, cap_expr);
+                    }
+                    let _ = writeln!(
+                        out,
+                        "{}{} {} = {{ .fn = {}, .env = {} }};",
+                        ind, fnptr_c, tmp, fn_name, env_tmp
+                    );
+                }
+                Ok(tmp)
+            }
         }
     }
 
@@ -1031,7 +1406,7 @@ impl<'a> CGen<'a> {
                 DefKind::BuiltinPrint => {
                     let av = self.emit_expr(&args[0], out, depth)?;
                     let aty = self.tc.node_types[&args[0].id];
-                    match self.tc.types.get(aty) {
+                    match self.effective_type(aty) {
                         Type::Int => {
                             let _ = writeln!(out, "{}printf(\"%\" PRId64 \"\\n\", {});", ind, av);
                         }
@@ -1119,7 +1494,34 @@ impl<'a> CGen<'a> {
                             c_args.push(self.emit_expr(a, out, depth)?);
                         }
                     }
-                    return Ok(format!("{}({})", self.fn_c_name(def_id), c_args.join(", ")));
+                    let cname = if !self
+                        .tc
+                        .generic_params
+                        .get(&def_id)
+                        .map(|g| g.is_empty())
+                        .unwrap_or(true)
+                    {
+                        let mut call_subst = HashMap::new();
+                        if let Some(&gen_ty) = self.tc.def_types.get(&def_id)
+                            && let Type::Function {
+                                params: gparams,
+                                ret: gret,
+                            } = self.tc.types.get(gen_ty).clone()
+                        {
+                            for (gp, a) in gparams.iter().zip(args.iter()) {
+                                self.unify_subst(*gp, self.tc.node_types[&a.id], &mut call_subst);
+                            }
+                            self.unify_subst(
+                                gret,
+                                self.tc.node_types[&call_expr.id],
+                                &mut call_subst,
+                            );
+                        }
+                        self.ensure_mono_fn(def_id, &call_subst)?
+                    } else {
+                        self.fn_c_name(def_id)
+                    };
+                    return Ok(format!("{}({})", cname, c_args.join(", ")));
                 }
                 _ => {}
             }
@@ -1189,8 +1591,9 @@ impl<'a> CGen<'a> {
                 _ => {}
             }
 
-            let type_def = match self.tc.types.get(obj_ty) {
-                Type::Struct(d) | Type::Enum(d) => *d,
+            let (type_def, applied_args) = match self.effective_type(obj_ty) {
+                Type::Struct(d) | Type::Enum(d) => (d, None),
+                Type::Applied { base, args } => (base, Some(args)),
                 _ => unreachable!("typechecked method receiver"),
             };
             let method_def = self.resolution.methods[&(type_def, *field)];
@@ -1198,14 +1601,45 @@ impl<'a> CGen<'a> {
             for a in args {
                 c_args.push(self.emit_expr(a, out, depth)?);
             }
-            return Ok(format!(
-                "{}({})",
-                self.fn_c_name(method_def),
-                c_args.join(", ")
-            ));
+            let cname = if let Some(targs) = applied_args {
+                let mut method_subst = HashMap::new();
+                if let Some(gps) = self.tc.generic_params.get(&type_def) {
+                    for (gp, ta) in gps.iter().zip(targs.iter()) {
+                        method_subst.insert(*gp, self.resolve_ty_id(*ta));
+                    }
+                }
+                if let Some(&gen_ty) = self.tc.def_types.get(&method_def)
+                    && let Type::Function {
+                        params: gparams,
+                        ret: gret,
+                    } = self.tc.types.get(gen_ty).clone()
+                {
+                    for (gp, a) in gparams.iter().skip(1).zip(args.iter()) {
+                        self.unify_subst(*gp, self.tc.node_types[&a.id], &mut method_subst);
+                    }
+                    self.unify_subst(gret, self.tc.node_types[&call_expr.id], &mut method_subst);
+                }
+                self.ensure_mono_fn(method_def, &method_subst)?
+            } else {
+                self.fn_c_name(method_def)
+            };
+            return Ok(format!("{}({})", cname, c_args.join(", ")));
         }
 
-        Err("error: indirect function call not yet supported in native C codegen\n".to_owned())
+        let callee_ty = self.tc.node_types[&callee.id];
+        if let Type::Function { .. } = self.effective_type(callee_ty) {
+            let cty = self.c_type(callee_ty);
+            let cv = self.emit_expr(callee, out, depth)?;
+            let fn_tmp = self.next_tmp();
+            let _ = writeln!(out, "{}{} {} = {};", ind, cty, fn_tmp, cv);
+            let mut c_args = vec![format!("{}.env", fn_tmp)];
+            for a in args {
+                c_args.push(self.emit_expr(a, out, depth)?);
+            }
+            return Ok(format!("{}.fn({})", fn_tmp, c_args.join(", ")));
+        }
+
+        Err("error: unsupported indirect call in native C codegen\n".to_owned())
     }
 
     fn emit_std_call(
@@ -1291,6 +1725,7 @@ impl<'a> CGen<'a> {
             }
             ("io", "read_line") => Ok("swan_std_io_read_line()".to_owned()),
             ("io", "eprint") => Ok(format!("swan_std_io_eprint({})", c_args[0])),
+            ("io", "write") => Ok(format!("swan_std_io_write({})", c_args[0])),
             ("fs", "exists") => Ok(format!("swan_std_fs_exists({})", c_args[0])),
             ("fs", "read_file") => {
                 let res_ty = self.tc.node_types[&call_expr.id];
@@ -1392,6 +1827,7 @@ impl<'a> CGen<'a> {
         out: &mut String,
         depth: usize,
     ) -> Result<String, String> {
+        let ind = Self::indent_str(depth);
         let lv = self.emit_expr(lhs, out, depth)?;
         if let ExprKind::Call { callee, args } = &rhs.kind {
             if let ExprKind::Var(_) = callee.kind {
@@ -1400,11 +1836,78 @@ impl<'a> CGen<'a> {
                 for a in args {
                     c_args.push(self.emit_expr(a, out, depth)?);
                 }
-                return Ok(format!("{}({})", self.fn_c_name(def_id), c_args.join(", ")));
+                let cname = if !self
+                    .tc
+                    .generic_params
+                    .get(&def_id)
+                    .map(|g| g.is_empty())
+                    .unwrap_or(true)
+                {
+                    let mut call_subst = HashMap::new();
+                    if let Some(&gen_ty) = self.tc.def_types.get(&def_id)
+                        && let Type::Function {
+                            params: gparams,
+                            ret: gret,
+                        } = self.tc.types.get(gen_ty).clone()
+                    {
+                        if let Some(&first_gp) = gparams.first() {
+                            self.unify_subst(
+                                first_gp,
+                                self.tc.node_types[&lhs.id],
+                                &mut call_subst,
+                            );
+                        }
+                        for (gp, a) in gparams.iter().skip(1).zip(args.iter()) {
+                            self.unify_subst(*gp, self.tc.node_types[&a.id], &mut call_subst);
+                        }
+                        self.unify_subst(gret, self.tc.node_types[&rhs.id], &mut call_subst);
+                    }
+                    self.ensure_mono_fn(def_id, &call_subst)?
+                } else {
+                    self.fn_c_name(def_id)
+                };
+                return Ok(format!("{}({})", cname, c_args.join(", ")));
             }
         } else if let ExprKind::Var(_) = rhs.kind {
             let def_id = self.resolution.node_to_def[&rhs.id];
-            return Ok(format!("{}({})", self.fn_c_name(def_id), lv));
+            if self.resolution.def(def_id).kind == DefKind::Function {
+                let cname = if !self
+                    .tc
+                    .generic_params
+                    .get(&def_id)
+                    .map(|g| g.is_empty())
+                    .unwrap_or(true)
+                {
+                    let mut call_subst = HashMap::new();
+                    if let Some(&gen_ty) = self.tc.def_types.get(&def_id)
+                        && let Type::Function {
+                            params: gparams,
+                            ret: gret,
+                        } = self.tc.types.get(gen_ty).clone()
+                    {
+                        if let Some(&first_gp) = gparams.first() {
+                            self.unify_subst(
+                                first_gp,
+                                self.tc.node_types[&lhs.id],
+                                &mut call_subst,
+                            );
+                        }
+                        self.unify_subst(gret, self.tc.node_types[&rhs.id], &mut call_subst);
+                    }
+                    self.ensure_mono_fn(def_id, &call_subst)?
+                } else {
+                    self.fn_c_name(def_id)
+                };
+                return Ok(format!("{}({})", cname, lv));
+            }
+        }
+        let rty = self.tc.node_types[&rhs.id];
+        if let Type::Function { .. } = self.effective_type(rty) {
+            let cty = self.c_type(rty);
+            let rv = self.emit_expr(rhs, out, depth)?;
+            let fn_tmp = self.next_tmp();
+            let _ = writeln!(out, "{}{} {} = {};", ind, cty, fn_tmp, rv);
+            return Ok(format!("{}.fn({}.env, {})", fn_tmp, fn_tmp, lv));
         }
         Err("error: unsupported pipeline target in native C codegen\n".to_owned())
     }
@@ -1503,6 +2006,170 @@ impl<'a> CGen<'a> {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn collect_closure_captures(&self, params: &[ClosureParam], body: &Expr) -> Vec<DefId> {
+        let mut bound = HashSet::new();
+        for p in params {
+            bound.insert(self.resolution.node_to_def[&p.id]);
+        }
+        let mut captures = Vec::new();
+        let mut seen = HashSet::new();
+        self.walk_expr_captures(body, &mut bound, &mut seen, &mut captures);
+        captures
+    }
+
+    fn walk_expr_captures(
+        &self,
+        expr: &Expr,
+        bound: &mut HashSet<DefId>,
+        seen: &mut HashSet<DefId>,
+        captures: &mut Vec<DefId>,
+    ) {
+        match &expr.kind {
+            ExprKind::Literal(_) => {}
+            ExprKind::Var(_) => {
+                if let Some(&def_id) = self.resolution.node_to_def.get(&expr.id)
+                    && matches!(
+                        self.resolution.def(def_id).kind,
+                        DefKind::Local { .. } | DefKind::Param { .. }
+                    )
+                    && !bound.contains(&def_id)
+                    && seen.insert(def_id)
+                {
+                    captures.push(def_id);
+                }
+            }
+            ExprKind::StringInterp(parts) => {
+                for p in parts {
+                    if let InterpPart::Expr(e) = p {
+                        self.walk_expr_captures(e, bound, seen, captures);
+                    }
+                }
+            }
+            ExprKind::Unary { expr: inner, .. } | ExprKind::Try(inner) => {
+                self.walk_expr_captures(inner, bound, seen, captures);
+            }
+            ExprKind::Binary { lhs, rhs, .. } | ExprKind::Pipe { lhs, rhs } => {
+                self.walk_expr_captures(lhs, bound, seen, captures);
+                self.walk_expr_captures(rhs, bound, seen, captures);
+            }
+            ExprKind::Assign { target, value, .. } => {
+                self.walk_expr_captures(target, bound, seen, captures);
+                self.walk_expr_captures(value, bound, seen, captures);
+            }
+            ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) => {
+                for e in elems {
+                    self.walk_expr_captures(e, bound, seen, captures);
+                }
+            }
+            ExprKind::Index { target, index } => {
+                self.walk_expr_captures(target, bound, seen, captures);
+                self.walk_expr_captures(index, bound, seen, captures);
+            }
+            ExprKind::TupleIndex { target, .. } | ExprKind::FieldAccess { object: target, .. } => {
+                self.walk_expr_captures(target, bound, seen, captures);
+            }
+            ExprKind::StructLit { fields, .. } => {
+                for f in fields {
+                    self.walk_expr_captures(&f.value, bound, seen, captures);
+                }
+            }
+            ExprKind::Call { callee, args } => {
+                self.walk_expr_captures(callee, bound, seen, captures);
+                for a in args {
+                    self.walk_expr_captures(a, bound, seen, captures);
+                }
+            }
+            ExprKind::If {
+                cond,
+                then_block,
+                else_branch,
+            } => {
+                self.walk_expr_captures(cond, bound, seen, captures);
+                self.walk_block_captures(then_block, bound, seen, captures);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.walk_block_captures(b, bound, seen, captures),
+                        ElseBranch::If(e) => self.walk_expr_captures(e, bound, seen, captures),
+                    }
+                }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.walk_expr_captures(scrutinee, bound, seen, captures);
+                for arm in arms {
+                    Self::collect_pattern_defs(&arm.pattern, self.resolution, bound);
+                    self.walk_expr_captures(&arm.body, bound, seen, captures);
+                }
+            }
+            ExprKind::Block(b) => self.walk_block_captures(b, bound, seen, captures),
+            ExprKind::Closure {
+                params: inner_params,
+                body: inner_body,
+            } => {
+                for p in inner_params {
+                    bound.insert(self.resolution.node_to_def[&p.id]);
+                }
+                self.walk_expr_captures(inner_body, bound, seen, captures);
+            }
+        }
+    }
+
+    fn walk_block_captures(
+        &self,
+        block: &Block,
+        bound: &mut HashSet<DefId>,
+        seen: &mut HashSet<DefId>,
+        captures: &mut Vec<DefId>,
+    ) {
+        for stmt in &block.stmts {
+            match stmt {
+                Stmt::VarDecl { id, init, .. } => {
+                    self.walk_expr_captures(init, bound, seen, captures);
+                    bound.insert(self.resolution.node_to_def[id]);
+                }
+                Stmt::Return { value, .. } => {
+                    if let Some(v) = value {
+                        self.walk_expr_captures(v, bound, seen, captures);
+                    }
+                }
+                Stmt::Break { .. } | Stmt::Continue { .. } => {}
+                Stmt::While { cond, body, .. } => {
+                    self.walk_expr_captures(cond, bound, seen, captures);
+                    self.walk_block_captures(body, bound, seen, captures);
+                }
+                Stmt::Loop { body, .. } => {
+                    self.walk_block_captures(body, bound, seen, captures);
+                }
+                Stmt::For {
+                    var_id, iter, body, ..
+                } => {
+                    self.walk_expr_captures(iter, bound, seen, captures);
+                    bound.insert(self.resolution.node_to_def[var_id]);
+                    self.walk_block_captures(body, bound, seen, captures);
+                }
+                Stmt::Expr { expr, .. } => {
+                    self.walk_expr_captures(expr, bound, seen, captures);
+                }
+            }
+        }
+        if let Some(tail) = &block.tail {
+            self.walk_expr_captures(tail, bound, seen, captures);
+        }
+    }
+
+    fn collect_pattern_defs(pat: &Pattern, res: &ResolutionMap, bound: &mut HashSet<DefId>) {
+        match pat {
+            Pattern::Binding { id, .. } => {
+                bound.insert(res.node_to_def[id]);
+            }
+            Pattern::Constructor { bindings, .. } | Pattern::EnumVariant { bindings, .. } => {
+                for b in bindings {
+                    Self::collect_pattern_defs(b, res, bound);
+                }
+            }
+            Pattern::Wildcard(_) | Pattern::Literal(_, _) => {}
         }
     }
 }

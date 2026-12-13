@@ -51,7 +51,7 @@
 
 - **Phase 5 (`0.2.0`) — Full Borrow Checker & References** (`[Specified]`): First-class reference types (`&T` / `&mut T`), cross-statement lifetime elision/inference, and user-defined `Drop` hooks.
 - **Phase 6 (`0.3.0`) — Native Compilation**:
-  - `[Implemented]` (`src/codegen.rs`): Native C11 code generation compiled via system `gcc`/`clang`/`cc` into standalone executables (`swan build`, `swanc`), with semantic-equivalence tests against the interpreter. *(Closures and generic function monomorphization use `swan run` interpreter until Phase 6.2.)*
+  - `[Implemented]` (`src/codegen.rs`): Native C11 code generation compiled via system `gcc`/`clang`/`cc` into standalone executables (`swan build`, `swanc`), including generic function/enum monomorphization, closures with captured environments, first-class function values, indirect calls, and semantic-equivalence tests against the interpreter.
   - `[Proposed]` (Phase 6.2): Direct MIR-to-LLVM IR lowering and DWARF/PDB debug info.
 
 ---

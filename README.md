@@ -15,7 +15,7 @@
 - **Collections & Functional**: Arrays (`[T]`, indexing, `.len()`, `.push()`), tuples (`(T1, T2)`, `.0`), closures (`x => x + 1`), and data-first pipelines (`|>`).
 - **Generics & Error Handling**: Generic functions/structs/enums, prelude `Option<T>` (`Some`, `None`) and `Result<T, E>` (`Ok`, `Err`), and `?` error propagation.
 - **Modules & Ownership**: Multi-file `import` with `pub` visibility enforcement, CFG MIR lowering, borrow-by-default parameters with `mut` exclusive borrows (`E0502`) and explicit `own` ownership transfer, fixed-point use-after-move (`E0382`) / borrowed-move (`E0383`) checking, and deterministic MIR `Drop` insertion. *(First-class `&T`/`&mut T` references and cross-statement lifetime inference are planned for Phase 5.)*
-- **Standard Library (`import std.*`)**: Built-in `std.math`, `std.strings`, `std.io`, `std.fs`, and `std.env` working identically in both the interpreter and native binaries.
+- **Standard Library (`import std.*`)**: Built-in `std.math`, `std.strings`, `std.io` (`read_line`, `write`, `eprint`), `std.fs`, and `std.env` working identically in both the interpreter and native binaries.
 - **Tooling**: `swan new`, `swan init`, `swan build`, `swan run`, `swan check`, `swan test`, `swan fmt`, `swan doc`, `swan clean`, `swan lsp`, `swanc`, plus [VS Code](editors/vscode/README.md) and [Zed](editors/zed/README.md) extensions.
 
 ---

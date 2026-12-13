@@ -243,6 +243,15 @@ pub fn interpret_function<'a>(
             _ => {}
         }
     }
+    for func in fn_map.values().copied().collect::<Vec<_>>() {
+        let mut nested = Vec::new();
+        crate::ast::collect_nested_fns(&func.body, &mut nested);
+        for decl in nested {
+            if let Some(&def_id) = resolution.node_to_def.get(&decl.id) {
+                fn_map.insert(def_id, decl);
+            }
+        }
+    }
 
     let fn_def = resolution
         .functions_by_name
@@ -550,6 +559,7 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                 Ok(Flow::Value(Value::Unit))
             }
             Stmt::Expr { expr, .. } => self.eval_expr(expr),
+            Stmt::FnDecl { .. } => Ok(Flow::Value(Value::Unit)),
         }
     }
 

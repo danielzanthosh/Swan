@@ -1,11 +1,16 @@
 import std.env
+
 import std.fs
+
 import std.net
+
 import std.process
+
 import std.strings
+
 import markdown
 
-resolve_book_dir() -> String {
+fn resolve_book_dir() -> String {
     if fs.exists("docs/book/template.html") {
         return "docs/book"
     }
@@ -15,14 +20,12 @@ resolve_book_dir() -> String {
     "docs/book"
 }
 
-build_book(book_dir: String) -> Result<String, String> {
+fn build_book(book_dir: String) -> Result<String, String> {
     manifest_path := "\(book_dir)/chapters/manifest.txt"
     tpl_path := "\(book_dir)/template.html"
     out_path := "\(book_dir)/index.html"
-
     manifest := fs.read_file(manifest_path)?
     template := fs.read_file(tpl_path)?
-
     lines := strings.split(manifest, "\n")
     mut items: [String] := []
     for raw in lines {
@@ -45,7 +48,6 @@ build_book(book_dir: String) -> Result<String, String> {
         entry := "{\"id\":\"\(eid)\",\"title\":\"\(etitle)\",\"html\":\"\(ehtml)\"}"
         items.push(entry)
     }
-
     joined := strings.join(items, ",\n")
     chapters_json := "[\n\(joined)\n]"
     full_html := strings.replace(template, "{{CHAPTERS_JSON}}", chapters_json)
@@ -54,7 +56,7 @@ build_book(book_dir: String) -> Result<String, String> {
     Ok(full_html)
 }
 
-run_snippet(code: String) -> String {
+fn run_snippet(code: String) -> String {
     tmp_src := "_swan_book_tmp.swan"
     tmp_out := "_swan_book_tmp.out"
     if let Err(e) = fs.write_file(tmp_src, code) {
@@ -82,7 +84,7 @@ run_snippet(code: String) -> String {
     output
 }
 
-extract_http_body(req: String) -> String {
+fn extract_http_body(req: String) -> String {
     parts := strings.split(req, "\r\n\r\n")
     if parts.len() >= 2 {
         return parts[1]
@@ -94,7 +96,7 @@ extract_http_body(req: String) -> String {
     ""
 }
 
-serve_book(html: String) {
+fn serve_book(html: String) {
     port := 7878
     match net.tcp_listen("127.0.0.1", port) {
         Ok(srv) => {
@@ -113,24 +115,25 @@ serve_book(html: String) {
                                     resp := "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\(html)"
                                     w2 := net.tcp_write(peer, resp)
                                 }
-                            }
-                            Err(_) => {}
+                            },
+                            Err(_) => {
+                            },
                         }
                         net.tcp_close(peer)
-                    }
+                    },
                     Err(e) => {
                         print("Accept error: \(e)")
                         break
-                    }
+                    },
                 }
             }
             net.tcp_close(srv)
-        }
+        },
         Err(e) => print("Failed to listen on 127.0.0.1:\(port): \(e)"),
     }
 }
 
-main() {
+fn main() {
     book_dir := resolve_book_dir()
     mut do_serve := false
     for a in env.args() {
@@ -138,13 +141,12 @@ main() {
             do_serve = true
         }
     }
-
     match build_book(book_dir) {
         Ok(html) => {
             if do_serve {
                 serve_book(html)
             }
-        }
+        },
         Err(e) => print("swan-book error: \(e)"),
     }
 }

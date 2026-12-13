@@ -796,7 +796,7 @@ impl LspServer {
         let mut items = Vec::new();
         for kw in [
             "mut", "if", "else", "match", "while", "for", "in", "loop", "return", "break",
-            "continue", "struct", "enum", "impl", "true", "false",
+            "continue", "struct", "enum", "impl", "fn", "true", "false",
         ] {
             items.push(Json::obj(vec![
                 ("label", Json::Str(kw.into())),
@@ -1196,7 +1196,7 @@ mod tests {
         assert_eq!(out.len(), 1);
 
         let open = parse_json(
-            r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///test.swan","languageId":"swan","version":1,"text":"add(a: Int, b: Int) -> Int {\n    a + b\n}\nmain() {\n    x := add(1, 2)\n    print(x)\n}"}}}"#,
+            r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///test.swan","languageId":"swan","version":1,"text":"fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn main() {\n    x := add(1, 2)\n    print(x)\n}\n"}}}"#,
         )
         .unwrap();
         let (diag_msgs, _) = server.handle_message(&open);
@@ -1208,7 +1208,7 @@ mod tests {
         assert_eq!(diags, &Json::Array(Vec::new()));
 
         let hover = parse_json(
-            r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///test.swan"},"position":{"line":4,"character":4}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///test.swan"},"position":{"line":5,"character":4}}}"#,
         )
         .unwrap();
         let (hover_out, _) = server.handle_message(&hover);
@@ -1571,6 +1571,9 @@ fn collect_block_tokens(
             }
             Stmt::Expr { expr, .. } => collect_expr_tokens(expr, false, doc, file, out),
             Stmt::Return { value: None, .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            Stmt::FnDecl { decl, .. } => {
+                collect_fn_tokens(decl, false, doc, file, out);
+            }
         }
     }
     if let Some(tail) = &block.tail {

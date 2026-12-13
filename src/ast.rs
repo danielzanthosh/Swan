@@ -248,6 +248,10 @@ pub enum Stmt {
         expr: Expr,
         span: Span,
     },
+    FnDecl {
+        decl: Box<FnDecl>,
+        span: Span,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -336,6 +340,136 @@ pub enum ExprKind {
     Unsafe(Block),
     Async(Block),
     Await(Box<Expr>),
+}
+
+pub fn collect_nested_fns<'a>(block: &'a Block, out: &mut Vec<&'a FnDecl>) {
+    for stmt in &block.stmts {
+        collect_nested_fns_stmt(stmt, out);
+    }
+    if let Some(tail) = &block.tail {
+        collect_nested_fns_expr(tail, out);
+    }
+}
+
+fn collect_nested_fns_stmt<'a>(stmt: &'a Stmt, out: &mut Vec<&'a FnDecl>) {
+    match stmt {
+        Stmt::VarDecl { init, .. } | Stmt::TupleDecl { init, .. } => {
+            collect_nested_fns_expr(init, out)
+        }
+        Stmt::Return { value, .. } => {
+            if let Some(e) = value {
+                collect_nested_fns_expr(e, out);
+            }
+        }
+        Stmt::While { cond, body, .. } => {
+            collect_nested_fns_expr(cond, out);
+            collect_nested_fns_block(body, out);
+        }
+        Stmt::Loop { body, .. } => collect_nested_fns_block(body, out),
+        Stmt::For { iter, body, .. } => {
+            collect_nested_fns_expr(iter, out);
+            collect_nested_fns_block(body, out);
+        }
+        Stmt::Expr { expr, .. } => collect_nested_fns_expr(expr, out),
+        Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        Stmt::FnDecl { decl, .. } => {
+            out.push(decl);
+            collect_nested_fns_block(&decl.body, out);
+        }
+    }
+}
+
+fn collect_nested_fns_block<'a>(block: &'a Block, out: &mut Vec<&'a FnDecl>) {
+    collect_nested_fns(block, out);
+}
+
+fn collect_nested_fns_else<'a>(else_branch: &'a Option<ElseBranch>, out: &mut Vec<&'a FnDecl>) {
+    match else_branch {
+        Some(ElseBranch::Block(b)) => collect_nested_fns(b, out),
+        Some(ElseBranch::If(e)) => collect_nested_fns_expr(e, out),
+        None => {}
+    }
+}
+
+fn collect_nested_fns_expr<'a>(expr: &'a Expr, out: &mut Vec<&'a FnDecl>) {
+    match &expr.kind {
+        ExprKind::Literal(_) | ExprKind::Var(_) => {}
+        ExprKind::StringInterp(parts) => {
+            for part in parts {
+                if let InterpPart::Expr(e) = part {
+                    collect_nested_fns_expr(e, out);
+                }
+            }
+        }
+        ExprKind::Unary { expr: inner, .. }
+        | ExprKind::Cast { expr: inner, .. }
+        | ExprKind::Try(inner)
+        | ExprKind::Await(inner) => collect_nested_fns_expr(inner, out),
+        ExprKind::Binary { lhs, rhs, .. } | ExprKind::Pipe { lhs, rhs } => {
+            collect_nested_fns_expr(lhs, out);
+            collect_nested_fns_expr(rhs, out);
+        }
+        ExprKind::Assign { target, value, .. } => {
+            collect_nested_fns_expr(target, out);
+            collect_nested_fns_expr(value, out);
+        }
+        ExprKind::Call { callee, args } => {
+            collect_nested_fns_expr(callee, out);
+            for a in args {
+                collect_nested_fns_expr(a, out);
+            }
+        }
+        ExprKind::Closure { body, .. } => collect_nested_fns_expr(body, out),
+        ExprKind::FieldAccess { object, .. } | ExprKind::TupleIndex { target: object, .. } => {
+            collect_nested_fns_expr(object, out)
+        }
+        ExprKind::Index { target, index } => {
+            collect_nested_fns_expr(target, out);
+            collect_nested_fns_expr(index, out);
+        }
+        ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) | ExprKind::SetLit(elems) => {
+            for e in elems {
+                collect_nested_fns_expr(e, out);
+            }
+        }
+        ExprKind::MapLit(pairs) => {
+            for (k, v) in pairs {
+                collect_nested_fns_expr(k, out);
+                collect_nested_fns_expr(v, out);
+            }
+        }
+        ExprKind::StructLit { fields, .. } => {
+            for f in fields {
+                collect_nested_fns_expr(&f.value, out);
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            collect_nested_fns_expr(scrutinee, out);
+            for arm in arms {
+                collect_nested_fns_expr(&arm.body, out);
+            }
+        }
+        ExprKind::If {
+            cond,
+            then_block,
+            else_branch,
+        } => {
+            collect_nested_fns_expr(cond, out);
+            collect_nested_fns(then_block, out);
+            collect_nested_fns_else(else_branch, out);
+        }
+        ExprKind::IfLet {
+            expr: inner,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            collect_nested_fns_expr(inner, out);
+            collect_nested_fns(then_block, out);
+            collect_nested_fns_else(else_branch, out);
+        }
+        ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Async(b) => collect_nested_fns(b, out),
+    }
 }
 
 #[derive(Debug, Clone)]

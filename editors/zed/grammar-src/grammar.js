@@ -93,6 +93,7 @@ module.exports = grammar({
 
     function_declaration: $ => prec(2, seq(
       optional("pub"),
+      "fn",
       field("name", $.identifier),
       optional($.generic_params),
       "(",

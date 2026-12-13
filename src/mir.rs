@@ -82,16 +82,33 @@ pub fn lower_program(program: &Program, resolution: &ResolutionMap) -> Vec<MirBo
     let mut bodies = Vec::new();
     for item in &program.items {
         match item {
-            Item::Function(f) => bodies.push(lower_fn(f, resolution)),
+            Item::Function(f) => {
+                bodies.push(lower_fn(f, resolution));
+                let mut nested = Vec::new();
+                crate::ast::collect_nested_fns(&f.body, &mut nested);
+                for decl in nested {
+                    bodies.push(lower_fn(decl, resolution));
+                }
+            }
             Item::Impl(imp) => {
                 for m in &imp.methods {
                     bodies.push(lower_fn(m, resolution));
+                    let mut nested = Vec::new();
+                    crate::ast::collect_nested_fns(&m.body, &mut nested);
+                    for decl in nested {
+                        bodies.push(lower_fn(decl, resolution));
+                    }
                 }
             }
             Item::Import(imp) => {
                 for sub in &imp.items {
                     if let Item::Function(f) = sub {
                         bodies.push(lower_fn(f, resolution));
+                        let mut nested = Vec::new();
+                        crate::ast::collect_nested_fns(&f.body, &mut nested);
+                        for decl in nested {
+                            bodies.push(lower_fn(decl, resolution));
+                        }
                     }
                 }
             }
@@ -395,6 +412,7 @@ impl<'a> MirBuilder<'a> {
                 after_bb
             }
             Stmt::Expr { expr, .. } => self.lower_expr(expr, bb, false),
+            Stmt::FnDecl { .. } => bb,
         }
     }
 
@@ -724,8 +742,7 @@ mod tests {
 
     #[test]
     fn mir_lowers_break_and_continue_to_explicit_gotos() {
-        let src = r#"
-main() {
+        let src = r#"fn main() {
     mut i := 0
     while i < 10 {
         i += 1

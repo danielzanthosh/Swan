@@ -5,14 +5,14 @@ Using `std.net.tcp_listen`, `tcp_accept`, `tcp_read`, and `tcp_write`, you can b
 ```swan
 import std.net
 
-handle_client(peer: Int) {
+fn handle_client(peer: Int) {
 _ := net.tcp_read(peer, 1024)
 resp := "HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\nHello, Swan!"
 _ := net.tcp_write(peer, resp)
 net.tcp_close(peer)
 }
 
-main() {
+fn main() {
 match net.tcp_listen("127.0.0.1", 7878) {
 Ok(srv) => {
 print("Listening on http://127.0.0.1:7878")

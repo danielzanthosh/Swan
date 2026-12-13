@@ -9,10 +9,10 @@ Swan's governing principle is: *handle complexity when the compiler can prove in
 - **Ownership transfer (`own s: String`)**: Moves ownership into the callee. Use-after-move is rejected (`E0382`).
 
 ```swan
-inspect(s: String) { print(s) }
-take(own s: String) { print(s) }
+fn inspect(s: String) { print(s) }
+fn take(own s: String) { print(s) }
 
-main() {
+fn main() {
 msg := "Swan"
 inspect(msg)  // borrowed
 take(msg)     // moved
@@ -25,9 +25,9 @@ take(msg)     // moved
 Take explicit shared (`&x`) or mutable (`&mut x`) references and dereference with `*r`. Non-lexical lifetimes (NLL) end borrows at their last use:
 
 ```swan
-bump(p: &mut Int) { *p += 5 }
+fn bump(p: &mut Int) { *p += 5 }
 
-main() {
+fn main() {
 mut x := 10
 r1 := &x
 print(*r1)    // last use of r1

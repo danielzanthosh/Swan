@@ -1198,6 +1198,19 @@ impl<'a> CGen<'a> {
             }
         }
 
+        // Register nested function declarations (emitted as ordinary C functions)
+        let mut nested_fns: Vec<&FnDecl> = Vec::new();
+        for f in self.fn_asts.values().copied().collect::<Vec<_>>() {
+            let mut nested = Vec::new();
+            crate::ast::collect_nested_fns(&f.body, &mut nested);
+            for decl in nested {
+                if let Some(&def_id) = self.resolution.node_to_def.get(&decl.id) {
+                    self.fn_asts.insert(def_id, decl);
+                    nested_fns.push(decl);
+                }
+            }
+        }
+
         // Emit non-generic function prototypes and bodies (generic ones are monomorphized on demand)
         for item in &program.items {
             match item {
@@ -1232,6 +1245,12 @@ impl<'a> CGen<'a> {
                     }
                 }
                 _ => {}
+            }
+        }
+
+        for decl in &nested_fns {
+            if decl.generic_params.is_empty() {
+                self.emit_fn(decl, None)?;
             }
         }
 
@@ -1571,6 +1590,7 @@ impl<'a> CGen<'a> {
                 let val = self.emit_expr(expr, out, depth)?;
                 let _ = writeln!(out, "{}(void)({});", ind, val);
             }
+            Stmt::FnDecl { .. } => {}
         }
         Ok(())
     }
@@ -3985,6 +4005,7 @@ impl<'a> CGen<'a> {
                 Stmt::Expr { expr, .. } => {
                     self.walk_expr_captures(expr, bound, seen, captures);
                 }
+                Stmt::FnDecl { .. } => {}
             }
         }
         if let Some(tail) = &block.tail {

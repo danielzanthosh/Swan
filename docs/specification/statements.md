@@ -91,7 +91,7 @@ for i in 0..10 {
 ## 4. `return` Statement
 
 ```swan
-factorial(n: Int) -> Int {
+fn factorial(n: Int) -> Int {
     if n <= 1 {
         return 1
     }

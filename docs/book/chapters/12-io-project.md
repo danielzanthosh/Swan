@@ -8,7 +8,7 @@ import std.fs
 import std.strings
 import std.io
 
-search_file(query: String, path: String) -> Result<Unit, String> {
+fn search_file(query: String, path: String) -> Result<Unit, String> {
 contents := fs.read_file(path)?
 lines := strings.split(contents, "\n")
 for line in lines {
@@ -19,7 +19,7 @@ print(line)
 Ok(())
 }
 
-main() {
+fn main() {
 args := env.args()
 if args.len() < 3 {
 io.eprint("Usage: minigrep <query> <file>")

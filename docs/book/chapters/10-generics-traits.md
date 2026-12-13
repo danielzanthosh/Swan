@@ -5,7 +5,7 @@
 ```swan
 struct Box<T> { val: T }
 impl Box<T> {
-get(self) -> T { self.val }
+fn get(self) -> T { self.val }
 }
 ```
 
@@ -13,10 +13,10 @@ get(self) -> T { self.val }
 
 ```swan
 trait Show {
-show(self) -> String
+fn show(self) -> String
 }
 
-print_shown<T: Show>(x: T) {
+fn print_shown<T: Show>(x: T) {
 print(x.show())
 }
 ```

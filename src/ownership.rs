@@ -491,12 +491,12 @@ mod tests {
 
     #[test]
     fn allows_borrow_by_default_on_user_fn_and_print() {
-        let src = r#"
-log_twice(s: String) {
+        let src = r#"fn log_twice(s: String) {
     print(s)
     print(s)
 }
-main() {
+
+fn main() {
     s := "Swan"
     log_twice(s)
     print(s)
@@ -508,11 +508,11 @@ main() {
 
     #[test]
     fn rejects_use_after_move_with_own_param() {
-        let src = r#"
-consume(own s: String) {
+        let src = r#"fn consume(own s: String) {
     print(s)
 }
-main() {
+
+fn main() {
     s := "Swan"
     consume(s)
     print(s)
@@ -525,11 +525,11 @@ main() {
 
     #[test]
     fn rejects_moving_out_of_borrowed_param() {
-        let src = r#"
-bad(s: String) -> String {
+        let src = r#"fn bad(s: String) -> String {
     return s
 }
-main() {
+
+fn main() {
     print(bad("hi"))
 }
 "#;
@@ -540,9 +540,11 @@ main() {
 
     #[test]
     fn rejects_conditional_move_merged_after_branch() {
-        let src = r#"
-consume(own s: String) { print(s) }
-main() {
+        let src = r#"fn consume(own s: String) {
+    print(s)
+}
+
+fn main() {
     s := "hello"
     if true {
         consume(s)
@@ -557,9 +559,11 @@ main() {
 
     #[test]
     fn rejects_move_in_loop_across_back_edge() {
-        let src = r#"
-consume(own s: String) { print(s) }
-main() {
+        let src = r#"fn consume(own s: String) {
+    print(s)
+}
+
+fn main() {
     s := "looped"
     mut i := 0
     while i < 3 {
@@ -575,8 +579,9 @@ main() {
 
     #[test]
     fn handles_large_cfg_exceeding_16_blocks() {
-        let mut src =
-            String::from("consume(own s: String) { print(s) }\nmain() {\n    mut s := \"x\"\n");
+        let mut src = String::from(
+            "fn consume(own s: String) { print(s) }\nfn main() {\n    mut s := \"x\"\n",
+        );
         for i in 0..25 {
             src.push_str(&format!("    if {} < 10 {{ s = \"y\" }}\n", i));
         }
@@ -588,11 +593,11 @@ main() {
 
     #[test]
     fn allows_reinitialization_after_move() {
-        let src = r#"
-consume(own s: String) {
+        let src = r#"fn consume(own s: String) {
     print(s)
 }
-main() {
+
+fn main() {
     mut s := "first"
     consume(s)
     s = "second"
@@ -605,13 +610,13 @@ main() {
 
     #[test]
     fn rejects_aliased_mut_borrow_in_same_call() {
-        let src = r#"
-swap(mut a: Int, mut b: Int) {
+        let src = r#"fn swap(mut a: Int, mut b: Int) {
     tmp := a
     a = b
     b = tmp
 }
-main() {
+
+fn main() {
     mut x := 10
     swap(x, x)
 }
@@ -623,8 +628,7 @@ main() {
 
     #[test]
     fn rejects_double_mut_borrow_across_statements() {
-        let src = r#"
-main() {
+        let src = r#"fn main() {
     mut x := 10
     r1 := &mut x
     r2 := &mut x
@@ -639,8 +643,7 @@ main() {
 
     #[test]
     fn rejects_shared_and_mut_borrow_overlap() {
-        let src = r#"
-main() {
+        let src = r#"fn main() {
     mut x := 10
     r1 := &x
     r2 := &mut x
@@ -655,8 +658,7 @@ main() {
 
     #[test]
     fn rejects_mutation_while_borrowed() {
-        let src = r#"
-main() {
+        let src = r#"fn main() {
     mut x := 10
     r := &x
     x = 20
@@ -670,11 +672,11 @@ main() {
 
     #[test]
     fn rejects_move_while_borrowed() {
-        let src = r#"
-consume(own s: String) {
+        let src = r#"fn consume(own s: String) {
     print(s)
 }
-main() {
+
+fn main() {
     s := "hello"
     r := &s
     consume(s)
@@ -688,12 +690,12 @@ main() {
 
     #[test]
     fn rejects_returning_ref_to_local() {
-        let src = r#"
-bad() -> &Int {
+        let src = r#"fn bad() -> &Int {
     x := 42
     return &x
 }
-main() {
+
+fn main() {
     _r := bad()
 }
 "#;
@@ -704,8 +706,7 @@ main() {
 
     #[test]
     fn allows_nll_reborrow_after_last_use() {
-        let src = r#"
-main() {
+        let src = r#"fn main() {
     mut x := 10
     r1 := &x
     print(*r1)

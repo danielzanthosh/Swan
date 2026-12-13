@@ -16,6 +16,7 @@ pub enum TokenKind {
     // Keywords
     Mut,
     Own,
+    Fn,
     If,
     Else,
     Match,
@@ -565,6 +566,7 @@ impl<'a> Lexer<'a> {
         let kind = match text {
             "mut" => TokenKind::Mut,
             "own" => TokenKind::Own,
+            "fn" => TokenKind::Fn,
             "if" => TokenKind::If,
             "else" => TokenKind::Else,
             "match" => TokenKind::Match,

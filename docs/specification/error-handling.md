@@ -32,7 +32,7 @@ enum Result<T, E> {
 ## 3. Error Propagation (`?`)
 
 ```swan
-find_user(id: Int) -> Result<User, DbError> {
+fn find_user(id: Int) -> Result<User, DbError> {
     conn := database.connect()?
     user := conn.query_user(id)?
     Result.ok(user)
@@ -46,7 +46,7 @@ find_user(id: Int) -> Result<User, DbError> {
 
 ### Invalid Examples
 ```swan
-bad() -> Int {
+fn bad() -> Int {
     user := database.find(1)? // INVALID: `?` used in a function returning `Int`, not `Result` or `Option`
     1
 }

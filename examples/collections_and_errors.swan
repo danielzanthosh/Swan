@@ -1,25 +1,23 @@
-safe_div(a: Int, b: Int) -> Result<Int, String> {
+fn safe_div(a: Int, b: Int) -> Result<Int, String> {
     if b == 0 {
         return Err("division by zero")
     }
     return Ok(a / b)
 }
 
-double_div(a: Int, b: Int) -> Result<Int, String> {
+fn double_div(a: Int, b: Int) -> Result<Int, String> {
     q := safe_div(a, b)?
     return Ok(q * 2)
 }
 
-main() {
+fn main() {
     mut nums := [10, 20, 30]
     nums.push(40)
-
     mut total := 0
     for n in nums {
         total += n
     }
     print("Total: \(total)")
-
     res := match double_div(20, 4) {
         Ok(v) => "ok: \(v)",
         Err(e) => "err: \(e)",

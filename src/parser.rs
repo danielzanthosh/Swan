@@ -342,6 +342,10 @@ impl<'a> Parser<'a> {
         let mut methods = Vec::new();
         self.skip_seps();
         while !matches!(self.peek_kind(), TokenKind::RBrace | TokenKind::Eof) {
+            self.expect(
+                &TokenKind::Fn,
+                "expected `fn` before trait method declaration",
+            )?;
             let (mname, mspan) = self.expect_ident("expected method name in trait")?;
             self.expect(&TokenKind::LParen, "expected `(` after trait method name")?;
             let params = self.parse_param_list(true)?;
@@ -415,6 +419,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_fn_decl(&mut self, in_impl: bool, is_pub: bool) -> Option<FnDecl> {
+        self.expect(&TokenKind::Fn, "expected `fn` before function declaration")?;
         let (name, name_span) = self.expect_ident("expected function name")?;
         let (generic_params, generic_bounds) = self.parse_generic_params_with_bounds()?;
         self.expect(&TokenKind::LParen, "expected `(` after function name")?;
@@ -842,6 +847,14 @@ impl<'a> Parser<'a> {
             TokenKind::While => Some(StmtOrTail::Stmt(self.parse_while_stmt()?)),
             TokenKind::Loop => Some(StmtOrTail::Stmt(self.parse_loop_stmt()?)),
             TokenKind::For => Some(StmtOrTail::Stmt(self.parse_for_stmt()?)),
+            TokenKind::Fn => {
+                let decl = self.parse_fn_decl(false, false)?;
+                let span = decl.span;
+                Some(StmtOrTail::Stmt(Stmt::FnDecl {
+                    decl: Box::new(decl),
+                    span,
+                }))
+            }
             _ => Some(StmtOrTail::Expr(self.parse_expr(true)?)),
         }?;
 
@@ -1963,15 +1976,14 @@ mod tests {
 
     #[test]
     fn parses_factorial_program() {
-        let src = r#"
-factorial(n: Int) -> Int {
+        let src = r#"fn factorial(n: Int) -> Int {
     if n <= 1 {
         return 1
     }
     n * factorial(n - 1)
 }
 
-main() {
+fn main() {
     result := factorial(5)
     print(result)
 }
@@ -1987,14 +1999,13 @@ main() {
 
     #[test]
     fn parses_struct_enum_impl_and_match() {
-        let src = r#"
-struct User {
+        let src = r#"struct User {
     name: String
     age: Int
 }
 
 impl User {
-    greet(self) -> String {
+    fn greet(self) -> String {
         "Hi, \(self.name)"
     }
 }
@@ -2004,7 +2015,7 @@ enum Status {
     Failed(msg: String)
 }
 
-main() {
+fn main() {
     u := User { name: "Ada", age: 30 }
     s := Status.Failed("timeout")
     msg := match s {

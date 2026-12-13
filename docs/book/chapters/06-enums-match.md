@@ -17,7 +17,7 @@ Write(text: String),
 The compiler enforces exhaustiveness on `match` expressions:
 
 ```swan
-describe(m: Message) -> String {
+fn describe(m: Message) -> String {
 match m {
 Message.Quit => "quit",
 Message.Move(x, y) => "move(\(x), \(y))",
@@ -31,7 +31,7 @@ Message.Write(t) => t,
 When you only care about one pattern, use `if let` (with an optional `else`):
 
 ```swan
-main() {
+fn main() {
 opt := "42".parse_int()
 if let Some(n) = opt {
 print("Parsed: \(n)")

@@ -3,7 +3,7 @@
 ## 8.1 Vectors / Dynamic Arrays ([T])
 
 ```swan
-main() {
+fn main() {
     mut v := [10, 20, 30]
     mut empty: [String] := []
     v.push(40)
@@ -31,7 +31,7 @@ pair := (10, 20)
 Create maps with `{ k: v }` literals or `Map.new()` (with a type annotation):
 
 ```swan
-main() {
+fn main() {
     mut scores := { "Alice": 100, "Bob": 200 }
     scores.set("Alice", 150)
     if let Some(s) = scores.get("Alice") {
@@ -50,7 +50,7 @@ main() {
 Create sets with `#{ ... }` literals, `Set.new()`, or `Set.from([...])`:
 
 ```swan
-main() {
+fn main() {
     mut nums := #{ 1, 2, 2, 3 }
     _ := nums.insert(4)
     print(nums.has(3))

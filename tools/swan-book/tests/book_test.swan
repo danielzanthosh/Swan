@@ -1,5 +1,5 @@
 import std.fs
 
-test_book_chapters_manifest_exists() {
+fn test_book_chapters_manifest_exists() {
     assert(fs.exists("docs/book/chapters/manifest.txt") || fs.exists("../../docs/book/chapters/manifest.txt"))
 }

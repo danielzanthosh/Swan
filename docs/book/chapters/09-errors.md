@@ -7,14 +7,14 @@ Call `panic("reason")` when a program reaches an unrecoverable state.
 ## 9.2 & 9.3 Recoverable Errors with Result<T, E> and ?
 
 ```swan
-safe_div(a: Int, b: Int) -> Result<Int, String> {
+fn safe_div(a: Int, b: Int) -> Result<Int, String> {
 if b == 0 {
 return Err("division by zero")
 }
 Ok(a / b)
 }
 
-compute(a: Int, b: Int) -> Result<Int, String> {
+fn compute(a: Int, b: Int) -> Result<Int, String> {
 q := safe_div(a, b)?
 Ok(q + 1)
 }

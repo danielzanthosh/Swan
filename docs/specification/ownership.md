@@ -45,16 +45,16 @@ Instead of forcing callers to write `&` at every call site:
 ### Examples (Valid)
 ```swan
 // `s` is borrowed read-only; caller keeps ownership of `greeting`
-log_twice(s: String) {
+fn log_twice(s: String) {
     print(s)
     print(s)
 }
 
-consume(own s: String) {
+fn consume(own s: String) {
     print(s)
 }
 
-main() {
+fn main() {
     greeting := "Hello"
     log_twice(greeting) // VALID: `greeting` was borrowed
     print(greeting)     // VALID: caller still owns `greeting`
@@ -64,11 +64,11 @@ main() {
 
 ### Invalid Example (Caught at Compile Time)
 ```swan
-consume(own s: String) {
+fn consume(own s: String) {
     print(s)
 }
 
-main() {
+fn main() {
     greeting := "Hello"
     consume(greeting)
     print(greeting) // INVALID (E0382): `greeting` was moved into `consume`

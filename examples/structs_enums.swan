@@ -4,7 +4,7 @@ struct User {
 }
 
 impl User {
-    greet(self) -> String {
+    fn greet(self) -> String {
         "Hello, \(self.name) (age \(self.age))"
     }
 }
@@ -16,7 +16,7 @@ enum Status {
     Failed(message: String)
 }
 
-describe(s: Status) -> String {
+fn describe(s: Status) -> String {
     match s {
         Status.Pending => "waiting",
         Status.Running => "running",
@@ -25,7 +25,7 @@ describe(s: Status) -> String {
     }
 }
 
-main() {
+fn main() {
     mut ada := User { name: "Ada", age: 30 }
     ada.age += 1
     print(ada.greet())

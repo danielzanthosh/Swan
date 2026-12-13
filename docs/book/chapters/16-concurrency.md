@@ -5,7 +5,7 @@
 ```swan
 import std.sync
 
-main() {
+fn main() {
 h := sync.spawn(() => 21 * 2)
 print(sync.join(h))  // 42
 }

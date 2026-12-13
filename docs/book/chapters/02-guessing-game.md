@@ -7,7 +7,7 @@ import std.io
 import std.math
 import std.time
 
-main() {
+fn main() {
 print("Guess the number (1..100)!")
 secret := math.rand_int(time.now_ms(), 1, 100)
 

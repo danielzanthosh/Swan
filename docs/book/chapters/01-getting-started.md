@@ -19,7 +19,7 @@ cargo install --path . --root "$env:LOCALAPPDATA\swan" --force
 Create `hello.swan` and run it with either the interpreter or compiler:
 
 ```swan
-main() {
+fn main() {
 print("Hello, world!")
 }
 ```

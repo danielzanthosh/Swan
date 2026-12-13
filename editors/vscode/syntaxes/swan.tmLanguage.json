@@ -91,7 +91,7 @@
         },
         {
           "name": "keyword.declaration.swan",
-          "match": "\\b(struct|enum|trait|impl|type|const|mod|import|pub|as)\\b"
+          "match": "\\b(struct|enum|trait|impl|fn|type|const|mod|import|pub|as)\\b"
         },
         {
           "name": "storage.modifier.swan",

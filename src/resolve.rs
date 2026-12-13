@@ -77,6 +77,7 @@ pub fn resolve_program(
         map: ResolutionMap::default(),
         scopes: Vec::new(),
         loop_depth: 0,
+        fn_boundaries: Vec::new(),
         underscore_sym,
         diags,
         interner,
@@ -89,6 +90,7 @@ struct Resolver<'a> {
     map: ResolutionMap,
     scopes: Vec<HashMap<Symbol, DefId>>,
     loop_depth: usize,
+    fn_boundaries: Vec<usize>,
     underscore_sym: Symbol,
     diags: &'a mut DiagnosticBag,
     interner: &'a mut StringInterner,
@@ -151,8 +153,25 @@ impl<'a> Resolver<'a> {
     }
 
     fn lookup(&self, name: Symbol) -> Option<DefId> {
-        for scope in self.scopes.iter().rev() {
+        let boundary = self.fn_boundaries.last().copied();
+        for (idx, scope) in self.scopes.iter().enumerate().rev() {
+            if let Some(b) = boundary
+                && idx != 0
+                && idx < b
+            {
+                continue;
+            }
             if let Some(&id) = scope.get(&name) {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    fn lookup_hidden(&self, name: Symbol) -> Option<DefId> {
+        let b = *self.fn_boundaries.last()?;
+        for idx in (1..b.min(self.scopes.len())).rev() {
+            if let Some(&id) = self.scopes[idx].get(&name) {
                 return Some(id);
             }
         }
@@ -561,7 +580,49 @@ impl<'a> Resolver<'a> {
             Stmt::Expr { expr, .. } => {
                 self.resolve_expr(expr);
             }
+            Stmt::FnDecl { decl, .. } => {
+                self.resolve_nested_function(decl);
+            }
         }
+    }
+
+    fn resolve_nested_function(&mut self, decl: &FnDecl) {
+        let def_id =
+            self.declare_in_current_scope(decl.id, decl.name, DefKind::Function, decl.name_span);
+        self.map.node_to_def.insert(decl.id, def_id);
+        self.map
+            .fn_param_modes
+            .insert(def_id, decl.params.iter().map(|p| p.mode).collect());
+        let siblings: Vec<(Symbol, DefId)> = self.scopes[1..]
+            .iter()
+            .rev()
+            .flat_map(|scope| scope.iter())
+            .filter(|(_, def_id)| self.map.def(**def_id).kind == DefKind::Function)
+            .map(|(sym, def_id)| (*sym, *def_id))
+            .collect();
+        let boundary = self.scopes.len();
+        self.fn_boundaries.push(boundary);
+        let prev_loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+        self.push_scope();
+        for param in &decl.params {
+            self.declare_in_current_scope(
+                param.id,
+                param.name,
+                DefKind::Param { mode: param.mode },
+                param.span,
+            );
+        }
+        if let Some(current) = self.scopes.last_mut() {
+            for (sym, sibling_def) in siblings {
+                current.entry(sym).or_insert(sibling_def);
+            }
+            current.entry(decl.name).or_insert(def_id);
+        }
+        self.resolve_block_inner(&decl.body);
+        self.pop_scope();
+        self.loop_depth = prev_loop_depth;
+        self.fn_boundaries.pop();
     }
 
     fn resolve_expr(&mut self, expr: &Expr) {
@@ -570,6 +631,16 @@ impl<'a> Resolver<'a> {
             ExprKind::Var(sym) => {
                 if let Some(def_id) = self.lookup(*sym) {
                     self.map.node_to_def.insert(expr.id, def_id);
+                } else if self.lookup_hidden(*sym).is_some() {
+                    let name_str = self.interner.resolve(*sym).to_owned();
+                    self.diags.push(Diagnostic::error(
+                        "E0205",
+                        format!(
+                            "cannot capture `{}` from an enclosing scope inside a nested function",
+                            name_str
+                        ),
+                        expr.span,
+                    ));
                 } else {
                     let name_str = self.interner.resolve(*sym).to_owned();
                     self.diags.push(Diagnostic::error(
@@ -806,13 +877,20 @@ mod tests {
 
     #[test]
     fn resolves_mutual_recursion() {
-        let src = r#"
-a(n: Int) -> Int {
-    if n <= 0 { return 0 }
+        let src = r#"fn a(n: Int) -> Int {
+    if n <= 0 {
+        return 0
+    }
     b(n - 1)
 }
-b(n: Int) -> Int { a(n) }
-main() { print(a(3)) }
+
+fn b(n: Int) -> Int {
+    a(n)
+}
+
+fn main() {
+    print(a(3))
+}
 "#;
         let diags = check_resolve(src);
         assert!(!diags.has_errors());
@@ -820,7 +898,7 @@ main() { print(a(3)) }
 
     #[test]
     fn rejects_same_scope_redeclaration() {
-        let src = "main() {\n x := 1\n x := 2\n}";
+        let src = "fn main() {\n    x := 1\n    x := 2\n}\n";
         let diags = check_resolve(src);
         assert!(diags.has_errors());
         assert_eq!(diags.items()[0].code, "E0201");
@@ -828,14 +906,15 @@ main() { print(a(3)) }
 
     #[test]
     fn allows_inner_scope_shadowing() {
-        let src = "main() {\n x := 1\n if true {\n x := 2\n print(x)\n }\n}";
+        let src =
+            "fn main() {\n    x := 1\n    if true {\n        x := 2\n        print(x)\n    }\n}\n";
         let diags = check_resolve(src);
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn rejects_break_outside_loop() {
-        let src = "main() {\n break\n}";
+        let src = "fn main() {\n    break\n}\n";
         let diags = check_resolve(src);
         assert!(diags.has_errors());
         assert_eq!(diags.items()[0].code, "E0202");

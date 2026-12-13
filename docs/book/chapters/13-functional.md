@@ -14,7 +14,7 @@ mul := (x: Int) => x * factor
 Arrays support `.map(f)`, `.filter(f)`, `.reduce(init, f)`, `.any(f)`, and `.all(f)` with automatic closure parameter type inference:
 
 ```swan
-main() {
+fn main() {
 nums := [1, 2, 3, 4, 5]
 total := nums
 .filter(x => x % 2 == 0)

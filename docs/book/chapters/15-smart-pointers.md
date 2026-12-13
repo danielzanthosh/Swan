@@ -5,7 +5,7 @@
 ```swan
 import std.mem
 
-main() {
+fn main() {
 b := mem.box_new(10)
 mem.box_set(b, mem.box_get(b) + 15)
 print(mem.box_get(b))  // 25
@@ -20,7 +20,7 @@ Implement the `Drop` trait to run cleanup logic automatically in LIFO order when
 ```swan
 struct Guard { label: String }
 impl Drop for Guard {
-drop(mut self) { print("drop:\(self.label)") }
+fn drop(mut self) { print("drop:\(self.label)") }
 }
 ```
 

@@ -31,7 +31,7 @@ Item            = [ 'pub' ] ( FunctionDecl
 
 ImportDecl      = 'import' IDENT { '.' IDENT } [ '.' '{' IDENT { ',' IDENT } [ ',' ] '}' ] [ 'as' IDENT ] ;
 
-FunctionDecl    = IDENT [ GenericParams ] '(' [ ParamList ] ')' [ '->' Type ] Block ;
+FunctionDecl    = 'fn' IDENT [ GenericParams ] '(' [ ParamList ] ')' [ '->' Type ] Block ;
 GenericParams   = '<' IDENT { ',' IDENT } [ ',' ] '>' ;
 ParamList       = Param { ',' Param } [ ',' ] ;
 Param           = [ 'mut' ] IDENT ':' Type ;
@@ -71,6 +71,7 @@ FunctionType    = '(' [ Type { ',' Type } [ ',' ] ] ')' '->' Type ;
 Block           = '{' { SEP } { StmtOrExpr { SEP } } '}' ;
 
 StmtOrExpr      = VarDecl
+                | FunctionDecl
                 | ReturnStmt
                 | BreakStmt
                 | ContinueStmt

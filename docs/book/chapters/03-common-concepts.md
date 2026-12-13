@@ -5,7 +5,7 @@
 Variables are declared with `:=` and are **immutable by default**. Add `mut` to allow reassignment or mutation:
 
 ```swan
-main() {
+fn main() {
 x := 5
 mut y := 10
 y += 2
@@ -36,7 +36,7 @@ s := 42.to_string()      // "42"
 ## 3.3 Functions & Implicit Returns
 
 ```swan
-add(a: Int, b: Int) -> Int {
+fn add(a: Int, b: Int) -> Int {
 a + b
 }
 ```
@@ -50,7 +50,7 @@ Swan supports line comments (`//`) and nestable block comments (`/* ... */`).
 `if` / `else` is an expression, and Swan provides `while`, `for ... in`, and `loop` with `break` and `continue`:
 
 ```swan
-main() {
+fn main() {
 status := if true { "ready" } else { "idle" }
 for i in 1..=5 {
 if i == 3 { continue }

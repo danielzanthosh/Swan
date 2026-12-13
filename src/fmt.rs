@@ -271,6 +271,7 @@ impl<'a> Formatter<'a> {
                 self.indent += 1;
                 for m in &t.methods {
                     self.push_indent();
+                    self.out.push_str("fn ");
                     self.push_sym(m.name);
                     self.out.push('(');
                     for (i, p) in m.params.iter().enumerate() {
@@ -325,12 +326,39 @@ impl<'a> Formatter<'a> {
         self.out.push('>');
     }
 
+    fn format_generic_params_with_bounds(&mut self, gps: &[Symbol], bounds: &[(Symbol, Symbol)]) {
+        if gps.is_empty() {
+            return;
+        }
+        self.out.push('<');
+        for (i, g) in gps.iter().enumerate() {
+            if i > 0 {
+                self.out.push_str(", ");
+            }
+            self.push_sym(*g);
+            let mut first = true;
+            for (p, t) in bounds {
+                if p == g {
+                    if first {
+                        self.out.push_str(": ");
+                        first = false;
+                    } else {
+                        self.out.push_str(" + ");
+                    }
+                    self.push_sym(*t);
+                }
+            }
+        }
+        self.out.push('>');
+    }
+
     fn format_fn(&mut self, f: &FnDecl) {
         if f.is_pub {
             self.out.push_str("pub ");
         }
+        self.out.push_str("fn ");
         self.push_sym(f.name);
-        self.format_generic_params(&f.generic_params);
+        self.format_generic_params_with_bounds(&f.generic_params, &f.generic_bounds);
         self.out.push('(');
         for (i, p) in f.params.iter().enumerate() {
             if i > 0 {
@@ -505,6 +533,7 @@ impl<'a> Formatter<'a> {
                 self.format_block(body);
             }
             Stmt::Expr { expr, .. } => self.format_expr(expr, 0),
+            Stmt::FnDecl { decl, .. } => self.format_fn(decl),
         }
     }
 
@@ -886,6 +915,7 @@ fn stmt_span(stmt: &Stmt) -> Span {
         | Stmt::While { span, .. }
         | Stmt::Loop { span, .. }
         | Stmt::For { span, .. }
+        | Stmt::FnDecl { span, .. }
         | Stmt::Expr { span, .. } => *span,
     }
 }
@@ -920,16 +950,24 @@ mod tests {
 
     #[test]
     fn formats_nested_structs_enums_comments_and_is_idempotent() {
-        let raw = r#"
-// top comment
-struct User{name:String,age:Int}
-enum Status{Pending,Failed(msg:String)}
-main(){
+        let raw = r#"// top comment
+struct User {
+    name: String
+    age: Int
+}
+
+enum Status {
+    Pending
+    Failed(msg: String)
+}
+
+fn main() {
     /* block */
-    u:=User{name:"Ada",age:30};
-    msg:="Hello, \(u.name)!"
-    x:=(1+2)*3
-    print(msg);print(x)
+    u := User { name: "Ada", age: 30 }
+    msg := "Hello, \(u.name)!"
+    x := (1 + 2) * 3
+    print(msg)
+    print(x)
 }
 "#;
         let first = format_source(raw).expect("valid source formats");

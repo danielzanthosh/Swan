@@ -701,10 +701,12 @@ impl<'a> TypeChecker<'a> {
             Some(Type::Function { ret, .. }) => ret,
             _ => self.types.unit,
         };
+        let prev_ret = self.current_ret;
         self.current_ret = ret_ty;
         let body_ty = self.check_block_with_hint(&func.body, Some(ret_ty));
         self.active_type_params = prev_active;
         self.active_bounds = prev_bounds;
+        self.current_ret = prev_ret;
         if self.unify(ret_ty, body_ty).is_none() {
             let expected = self.fmt_ty(ret_ty);
             let found = self.fmt_ty(body_ty);
@@ -892,6 +894,11 @@ impl<'a> TypeChecker<'a> {
                 self.types.unit
             }
             Stmt::Expr { expr, .. } => self.check_expr(expr),
+            Stmt::FnDecl { decl, .. } => {
+                self.register_fn_sig(decl, None);
+                self.check_fn_body(decl);
+                self.types.unit
+            }
         }
     }
 
@@ -3231,14 +3238,14 @@ mod tests {
 
     #[test]
     fn typechecks_factorial() {
-        let src = r#"
-factorial(n: Int) -> Int {
+        let src = r#"fn factorial(n: Int) -> Int {
     if n <= 1 {
         return 1
     }
     n * factorial(n - 1)
 }
-main() {
+
+fn main() {
     result := factorial(5)
     print(result)
 }
@@ -3249,13 +3256,13 @@ main() {
 
     #[test]
     fn rejects_non_exhaustive_match() {
-        let src = r#"
-enum Status {
+        let src = r#"enum Status {
     Pending
     Running
     Completed
 }
-main() {
+
+fn main() {
     s := Status.Pending
     x := match s {
         Status.Pending => 1,
@@ -3271,20 +3278,20 @@ main() {
 
     #[test]
     fn rejects_int_float_mixing() {
-        let diags = check("main() {\n x := 1 + 2.5\n}");
+        let diags = check("fn main() {\n    x := 1 + 2.5\n}\n");
         assert!(diags.has_errors());
     }
 
     #[test]
     fn rejects_assign_to_immutable() {
-        let diags = check("main() {\n x := 1\n x = 2\n}");
+        let diags = check("fn main() {\n    x := 1\n    x = 2\n}\n");
         assert!(diags.has_errors());
         assert_eq!(diags.items()[0].code, "E0384");
     }
 
     #[test]
     fn rejects_non_bool_if_condition() {
-        let diags = check("main() {\n if 1 { print(1) }\n}");
+        let diags = check("fn main() {\n    if 1 {\n        print(1)\n    }\n}\n");
         assert!(diags.has_errors());
     }
 }

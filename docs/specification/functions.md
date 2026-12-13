@@ -8,24 +8,25 @@
 
 ### Syntax
 ```swan
-name(param1: Type1, param2: Type2) -> ReturnType {
+fn name(param1: Type1, param2: Type2) -> ReturnType {
     body
 }
 ```
 - When `-> ReturnType` is omitted, the return type defaults to `Unit`.
+- The `fn` keyword is required before every named function declaration: top-level functions, `impl` methods, trait method signatures, and nested functions. There is no bare-declaration form.
 - Parameters are immutable shared-borrow bindings by default inside the function body; prefixing a parameter with `own` (`own x: Type`) transfers ownership from the caller.
 
 ### Examples
 ```swan
-add(a: Int, b: Int) -> Int {
+fn add(a: Int, b: Int) -> Int {
     a + b
 }
 
-greet(name: String) -> String {
+fn greet(name: String) -> String {
     "Hello, \(name)!"
 }
 
-log_message(msg: String) {
+fn log_message(msg: String) {
     print(msg)
 }
 ```
@@ -33,12 +34,12 @@ log_message(msg: String) {
 ### Invalid Examples
 ```swan
 // Missing parameter type annotation:
-bad(x) -> Int {
+fn bad(x) -> Int {
     x + 1
 }
 
 // Missing return expression on non-Unit function:
-bad_return(x: Int) -> Int {
+fn bad_return(x: Int) -> Int {
     y := x + 1
 }
 ```
@@ -58,7 +59,7 @@ bad_return(x: Int) -> Int {
 For Swan `0.0.1`:
 - Every executable program MUST define a top-level function named `main` with signature:
   ```swan
-  main() {
+  fn main() {
       // ...
   }
   ```
@@ -71,7 +72,7 @@ For Swan `0.0.1`:
 
 To support the `0.0.1` target program:
 ```swan
-main() {
+fn main() {
     result := factorial(5)
     print(result)
 }
@@ -92,3 +93,25 @@ main() {
 - Collect all top-level function signatures in a first pass so functions may call each other regardless of declaration order (mutual recursion works naturally).
 - Validate parameter arity and types at every call site.
 - Check that all code paths in a non-`Unit` function produce a value of the declared return type.
+
+---
+
+## 7. Nested Functions
+
+A function may be declared inside any block with the same `fn` syntax as a top-level function. Nested functions are *not* closures: they do not capture variables from the enclosing scope.
+
+```swan
+fn factorial(n: Int) -> Int {
+    fn go(k: Int, acc: Int) -> Int {
+        if k <= 1 { acc } else { go(k - 1, acc * k) }
+    }
+    go(n, 1)
+}
+```
+
+- **Visibility:** A nested function's name is in scope from its declaration to the end of the enclosing block. It may call itself recursively, earlier sibling nested functions, and enclosing/top-level functions. Referring to a later sibling or mutually recursive siblings is not supported.
+- **No captures:** Parameters and locals of enclosing functions are not visible inside a nested function (diagnostic `E0205`). Pass needed values explicitly as parameters. To capture enclosing state, use a closure (`x => x * 2`) instead.
+- **Shadowing:** A nested function may shadow an enclosing name (including a top-level function) in its block. Declaring two names in the same scope is an error (`E0201`), as for variables.
+- **Parameters:** `own`/`mut`/borrow modes work exactly as for top-level functions, and generic nested functions are supported.
+- **First-class use:** A nested function's name denotes a function value and may be passed to higher-order functions after its declaration.
+- **Loops:** `break`/`continue` inside a nested function do not refer to loops enclosing the declaration.

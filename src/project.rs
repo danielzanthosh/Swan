@@ -379,13 +379,13 @@ pub fn create_new_project(name: &str, parent_dir: &Path) -> Result<PathBuf, Stri
         .map_err(|e| format!("error: failed to write swan.toml: {}\n", e))?;
 
     let main_swan = format!(
-        "greet(who: String) -> String {{\n    \"Hello from \\(who)!\"\n}}\n\nmain() {{\n    print(greet(\"{}\"))\n}}\n",
+        "fn greet(who: String) -> String {{\n    \"Hello from \\(who)!\"\n}}\n\nfn main() {{\n    print(greet(\"{}\"))\n}}\n",
         name
     );
     fs::write(root.join("src").join("main.swan"), main_swan)
         .map_err(|e| format!("error: failed to write src/main.swan: {}\n", e))?;
 
-    let test_swan = "test_arithmetic() {\n    assert(2 + 2 == 4)\n}\n";
+    let test_swan = "fn test_arithmetic() {\n    assert(2 + 2 == 4)\n}\n";
     fs::write(root.join("tests").join("basic_test.swan"), test_swan)
         .map_err(|e| format!("error: failed to write tests/basic_test.swan: {}\n", e))?;
 
@@ -424,7 +424,7 @@ pub fn init_existing_project(dir: &Path, custom_name: Option<&str>) -> Result<()
         .map_err(|e| format!("error: failed to write swan.toml: {}\n", e))?;
     let main_path = dir.join("src").join("main.swan");
     if !main_path.exists() {
-        let main_swan = format!("main() {{\n    print(\"Hello from {}!\")\n}}\n", name);
+        let main_swan = format!("fn main() {{\n    print(\"Hello from {}!\")\n}}\n", name);
         fs::write(main_path, main_swan)
             .map_err(|e| format!("error: failed to write src/main.swan: {}\n", e))?;
     }

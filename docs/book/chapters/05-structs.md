@@ -15,17 +15,17 @@ Define methods taking `self` (shared borrow) or `mut self` (mutable borrow):
 
 ```swan
 impl Rectangle {
-area(self) -> Int {
+fn area(self) -> Int {
 self.width * self.height
 }
 
-scale(mut self, factor: Int) {
+fn scale(mut self, factor: Int) {
 self.width *= factor
 self.height *= factor
 }
 }
 
-main() {
+fn main() {
 mut r := Rectangle { width: 3, height: 5 }
 print(r.area())   // 15
 r.scale(2)

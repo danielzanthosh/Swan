@@ -96,7 +96,7 @@ struct Box<T> {
 }
 
 trait Printable {
-    format(self) -> String
+    fn format(self) -> String
 }
 ```
 - Monomorphized at compile time for native targets (zero-cost dispatch), with optional trait objects (`dyn Trait`) if dynamic dispatch is needed later.

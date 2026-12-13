@@ -115,6 +115,7 @@ fn find_unsupported_stmt(stmt: &Stmt) -> Option<&'static str> {
         Stmt::For { .. } => Some("for loops"),
         Stmt::Expr { expr, .. } => find_unsupported_expr(expr),
         Stmt::Break { .. } | Stmt::Continue { .. } => None,
+        Stmt::FnDecl { .. } => Some("nested functions"),
     }
 }
 
@@ -756,15 +757,14 @@ mod tests {
 
     #[test]
     fn emits_valid_llvm_ir_for_factorial_and_while() {
-        let src = r#"
-factorial(n: Int) -> Int {
+        let src = r#"fn factorial(n: Int) -> Int {
     if n <= 1 {
         return 1
     }
     n * factorial(n - 1)
 }
 
-main() {
+fn main() {
     mut i := 0
     while i < 3 {
         i += 1

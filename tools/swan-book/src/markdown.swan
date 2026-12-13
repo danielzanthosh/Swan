@@ -1,13 +1,13 @@
 import std.strings
 
-pub escape_html(s: String) -> String {
+pub fn escape_html(s: String) -> String {
     mut out := strings.replace(s, "&", "&amp;")
     out = strings.replace(out, "<", "&lt;")
     out = strings.replace(out, ">", "&gt;")
     out
 }
 
-pub escape_js_string(s: String) -> String {
+pub fn escape_js_string(s: String) -> String {
     mut out := strings.replace(s, "\\", "\\\\")
     out = strings.replace(out, "\"", "\\\"")
     out = strings.replace(out, "\r", "")
@@ -16,7 +16,7 @@ pub escape_js_string(s: String) -> String {
     out
 }
 
-render_delimited(text: String, delim: String, open_tag: String, close_tag: String, escape_body: Bool) -> String {
+fn render_delimited(text: String, delim: String, open_tag: String, close_tag: String, escape_body: Bool) -> String {
     parts := strings.split(text, delim)
     if parts.len() < 3 {
         return "\(text)"
@@ -24,7 +24,11 @@ render_delimited(text: String, delim: String, open_tag: String, close_tag: Strin
     mut out := parts[0]
     mut i := 1
     while i + 1 < parts.len() {
-        body := if escape_body { escape_html(parts[i]) } else { parts[i] }
+        body := if escape_body {
+            escape_html(parts[i])
+        } else {
+            parts[i]
+        }
         pnext := parts[i + 1]
         out = "\(out)\(open_tag)\(body)\(close_tag)\(pnext)"
         i += 2
@@ -36,14 +40,14 @@ render_delimited(text: String, delim: String, open_tag: String, close_tag: Strin
     out
 }
 
-pub render_inline(raw: String) -> String {
+pub fn render_inline(raw: String) -> String {
     mut s := render_delimited(raw, "`", "<code>", "</code>", true)
     s = render_delimited(s, "**", "<strong>", "</strong>", false)
     s = render_delimited(s, "*", "<em>", "</em>", false)
     s
 }
 
-strip_prefix(s: String, prefix: String) -> String {
+fn strip_prefix(s: String, prefix: String) -> String {
     chars := s.chars()
     pchars := prefix.chars()
     if chars.len() < pchars.len() {
@@ -59,18 +63,16 @@ strip_prefix(s: String, prefix: String) -> String {
     out
 }
 
-pub render_markdown(md: String) -> String {
+pub fn render_markdown(md: String) -> String {
     lines := strings.split(md, "\n")
     mut chunks: [String] := []
     mut in_code := false
     mut in_list := false
     mut in_table := false
     mut table_head_done := false
-
     for raw_line in lines {
         line := strings.replace(raw_line, "\r", "")
         trimmed := strings.trim(line)
-
         if strings.starts_with(trimmed, "```") {
             if in_list {
                 chunks.push("</ul>\n")
@@ -83,7 +85,11 @@ pub render_markdown(md: String) -> String {
             }
             if !in_code {
                 lang := strings.trim(strip_prefix(trimmed, "```"))
-                cls := if lang == "" { "swan" } else { lang }
+                cls := if lang == "" {
+                    "swan"
+                } else {
+                    lang
+                }
                 chunks.push("<pre><code class=\"language-\(cls)\">")
                 in_code = true
             } else {
@@ -92,13 +98,11 @@ pub render_markdown(md: String) -> String {
             }
             continue
         }
-
         if in_code {
             esc := escape_html(line)
             chunks.push("\(esc)\n")
             continue
         }
-
         if trimmed == "" {
             if in_list {
                 chunks.push("</ul>\n")
@@ -111,7 +115,6 @@ pub render_markdown(md: String) -> String {
             }
             continue
         }
-
         if strings.starts_with(trimmed, "|") && strings.ends_with(trimmed, "|") {
             if in_list {
                 chunks.push("</ul>\n")
@@ -144,13 +147,11 @@ pub render_markdown(md: String) -> String {
             }
             continue
         }
-
         if in_table {
             chunks.push("</tbody></table>\n")
             in_table = false
             table_head_done = false
         }
-
         if strings.starts_with(trimmed, "### ") {
             if in_list {
                 chunks.push("</ul>\n")
@@ -188,7 +189,6 @@ pub render_markdown(md: String) -> String {
             chunks.push("<p>\(p)</p>\n")
         }
     }
-
     if in_code {
         chunks.push("</code></pre>\n")
     }
@@ -201,13 +201,13 @@ pub render_markdown(md: String) -> String {
     strings.join(chunks, "")
 }
 
-test_render_heading_and_code() {
+fn test_render_heading_and_code() {
     md := "# Hello\n\nSome `inline` **bold** text.\n\n```swan\nmain() {\n    print(1)\n}\n```\n"
     html := render_markdown(md)
     assert(html.len() > 0)
 }
 
-test_escape_js_string() {
+fn test_escape_js_string() {
     escaped := escape_js_string("a\"b\nc")
     assert(escaped == "a\\\"b\\nc")
 }

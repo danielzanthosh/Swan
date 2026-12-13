@@ -24,7 +24,7 @@ pub struct User {
     age: Int          // private field; cannot be accessed outside this module
 }
 
-pub greet(user: User) -> String {
+pub fn greet(user: User) -> String {
     "Hello, \(user.name)"
 }
 ```

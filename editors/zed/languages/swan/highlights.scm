@@ -99,6 +99,7 @@
   "struct"
   "enum"
   "impl"
+  "fn"
   "import"
   "as"
 ] @keyword

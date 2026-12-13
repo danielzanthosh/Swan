@@ -22,20 +22,18 @@ fn runs_hello_with_interpolation_and_while() {
 
 #[test]
 fn tests_loops_break_continue_and_short_circuit() {
-    let src = r#"
-side_effect() -> Bool {
+    let src = r#"fn side_effect() -> Bool {
     print("called")
     true
 }
 
-main() {
+fn main() {
     if false && side_effect() {
         print("unreachable")
     }
     if true || side_effect() {
         print("short")
     }
-
     mut i := 0
     mut sum := 0
     while i < 10 {
@@ -57,8 +55,7 @@ main() {
 
 #[test]
 fn tests_if_else_as_expression() {
-    let src = r#"
-classify(n: Int) -> String {
+    let src = r#"fn classify(n: Int) -> String {
     if n < 0 {
         "negative"
     } else if n == 0 {
@@ -68,7 +65,7 @@ classify(n: Int) -> String {
     }
 }
 
-main() {
+fn main() {
     print(classify(-5))
     print(classify(0))
     print(classify(42))
@@ -80,20 +77,22 @@ main() {
 
 #[test]
 fn rejects_division_by_zero_at_runtime() {
-    let src = "main() {\n x := 10 / 0\n print(x)\n}";
+    let src = "fn main() {\n    x := 10 / 0\n    print(x)\n}\n";
     let err = run_to_string(src).expect_err("should fail on divide by zero");
     assert!(err.contains("division by zero"));
 }
 
 #[test]
 fn rejects_missing_return_path() {
-    let src = r#"
-bad(flag: Bool) -> Int {
+    let src = r#"fn bad(flag: Bool) -> Int {
     if flag {
         return 1
     }
 }
-main() { print(bad(true)) }
+
+fn main() {
+    print(bad(true))
+}
 "#;
     let err = check_source("bad.swan", src).expect_err("should fail typecheck");
     assert!(err.contains("mismatched return type"));
@@ -101,29 +100,24 @@ main() { print(bad(true)) }
 
 #[test]
 fn runs_collections_ranges_for_and_loop() {
-    let src = r#"
-main() {
+    let src = r#"fn main() {
     mut nums := [10, 20, 30]
     nums.push(40)
     nums[1] = 25
     print(nums.len())
-
     mut sum := 0
     for n in nums {
         sum += n
     }
     print(sum)
-
     mut rsum := 0
     for i in 1..=5 {
         rsum += i
     }
     print(rsum)
-
     pair := (42, "Swan")
     print(pair.0)
     print(pair.1)
-
     mut k := 0
     loop {
         k += 1
@@ -140,14 +134,13 @@ main() {
 
 #[test]
 fn runs_struct_impl_enum_and_match() {
-    let src = r#"
-struct User {
+    let src = r#"struct User {
     name: String
     age: Int
 }
 
 impl User {
-    greet(self) -> String {
+    fn greet(self) -> String {
         "Hello, \(self.name) (\(self.age))"
     }
 }
@@ -159,7 +152,7 @@ enum Status {
     Failed(message: String)
 }
 
-describe(s: Status) -> String {
+fn describe(s: Status) -> String {
     match s {
         Status.Pending => "pending",
         Status.Running => "running",
@@ -168,7 +161,7 @@ describe(s: Status) -> String {
     }
 }
 
-main() {
+fn main() {
     mut u := User { name: "Ada", age: 30 }
     u.age += 1
     print(u.greet())
@@ -182,16 +175,15 @@ main() {
 
 #[test]
 fn runs_closures_and_pipelines() {
-    let src = r#"
-apply(x: Int, f: (Int) -> Int) -> Int {
+    let src = r#"fn apply(x: Int, f: (Int) -> Int) -> Int {
     f(x)
 }
 
-add_n(x: Int, n: Int) -> Int {
+fn add_n(x: Int, n: Int) -> Int {
     x + n
 }
 
-main() {
+fn main() {
     offset := 10
     res := 5
         |> apply(x => x * 2)
@@ -206,41 +198,39 @@ main() {
 
 #[test]
 fn panic_aborts_with_runtime_error() {
-    let src = "main() {\n panic(\"boom\")\n}";
+    let src = "fn main() {\n    panic(\"boom\")\n}\n";
     let err = run_to_string(src).expect_err("panic should fail");
     assert!(err.contains("panic: boom"));
 }
 
 #[test]
 fn runs_generics_option_result_and_try_operator() {
-    let src = r#"
-identity<T>(own x: T) -> T {
+    let src = r#"fn identity<T>(own x: T) -> T {
     x
 }
 
-safe_div(a: Int, b: Int) -> Result<Int, String> {
+fn safe_div(a: Int, b: Int) -> Result<Int, String> {
     if b == 0 {
         return Err("division by zero")
     }
     return Ok(a / b)
 }
 
-compute(a: Int, b: Int) -> Result<Int, String> {
+fn compute(a: Int, b: Int) -> Result<Int, String> {
     q := safe_div(a, b)?
     return Ok(q + 1)
 }
 
-find_positive(n: Int) -> Option<Int> {
+fn find_positive(n: Int) -> Option<Int> {
     if n > 0 {
         return Some(n)
     }
     return None
 }
 
-main() {
+fn main() {
     print(identity(42))
     print(identity("Swan"))
-
     r1 := match compute(10, 2) {
         Ok(v) => v,
         Err(_e) => -1,
@@ -251,7 +241,6 @@ main() {
     }
     print(r1)
     print(r2)
-
     o1 := match find_positive(7) {
         Some(v) => v,
         None => 0,
@@ -276,19 +265,19 @@ fn runs_multi_file_import_and_enforces_pub() {
 
     std::fs::write(
         dir.join("math.swan"),
-        "pub square(x: Int) -> Int {\n    x * x\n}\nhelper(x: Int) -> Int {\n    x + 1\n}\n",
+        "pub fn square(x: Int) -> Int {\n    x * x\n}\n\nfn helper(x: Int) -> Int {\n    x + 1\n}\n",
     )
     .unwrap();
     let main_ok = dir.join("main_ok.swan");
     std::fs::write(
         &main_ok,
-        "import math\nmain() {\n    print(math.square(6))\n}\n",
+        "import math\n\nfn main() {\n    print(math.square(6))\n}\n",
     )
     .unwrap();
     let main_priv = dir.join("main_priv.swan");
     std::fs::write(
         &main_priv,
-        "import math\nmain() {\n    print(math.helper(6))\n}\n",
+        "import math\n\nfn main() {\n    print(math.helper(6))\n}\n",
     )
     .unwrap();
 
@@ -304,11 +293,11 @@ fn runs_multi_file_import_and_enforces_pub() {
 
 #[test]
 fn rejects_use_after_move_end_to_end() {
-    let src = r#"
-consume(own s: String) {
+    let src = r#"fn consume(own s: String) {
     print(s)
 }
-main() {
+
+fn main() {
     s := "Swan"
     consume(s)
     print(s)
@@ -321,8 +310,7 @@ main() {
 
 #[test]
 fn runs_nested_loops_with_break_and_continue() {
-    let src = r#"
-main() {
+    let src = r#"fn main() {
     mut total := 0
     mut i := 0
     while i < 4 {
@@ -380,14 +368,18 @@ fn test_runner_reports_invalid_signatures_and_isolates_failures() {
     std::fs::create_dir_all(&dir).unwrap();
 
     let bad_sig = dir.join("bad_sig_test.swan");
-    std::fs::write(&bad_sig, "test_with_arg(x: Int) {\n    assert(x > 0)\n}\n").unwrap();
+    std::fs::write(
+        &bad_sig,
+        "fn test_with_arg(x: Int) {\n    assert(x > 0)\n}\n",
+    )
+    .unwrap();
     let err = swan::driver::run_test_file(&bad_sig).expect_err("invalid test signature");
     assert!(err.contains("must take 0 parameters"));
 
     let mixed = dir.join("mixed_test.swan");
     std::fs::write(
         &mixed,
-        "test_fail() {\n    assert(1 == 2)\n}\ntest_pass() {\n    assert(2 == 2)\n}\n",
+        "fn test_fail() {\n    assert(1 == 2)\n}\n\nfn test_pass() {\n    assert(2 == 2)\n}\n",
     )
     .unwrap();
     let results = swan::driver::run_test_file(&mixed).expect("mixed test file runs");
@@ -427,7 +419,7 @@ fn tests_swanc_and_swan_cargo_like_commands() {
     assert!(String::from_utf8_lossy(&ver.stdout).contains("swanc 0.1.0"));
 
     let sample = dir.join("sample.swan");
-    std::fs::write(&sample, "main() {\n    print(42)\n}\n").unwrap();
+    std::fs::write(&sample, "fn main() {\n    print(42)\n}\n").unwrap();
     let run_out = std::process::Command::new(swanc_exe)
         .args(["--emit", "run", sample.to_str().unwrap()])
         .output()
@@ -502,12 +494,11 @@ fn tests_swanc_and_swan_cargo_like_commands() {
 
 #[test]
 fn runs_mut_parameter_copy_back_and_rejects_immutable_arg() {
-    let ok_src = r#"
-increment(mut n: Int) {
+    let ok_src = r#"fn increment(mut n: Int) {
     n += 1
 }
 
-main() {
+fn main() {
     mut count := 10
     increment(count)
     increment(count)
@@ -517,12 +508,11 @@ main() {
     let out = run_to_string(ok_src).expect("mut param should succeed");
     assert_eq!(out, "12\n");
 
-    let bad_src = r#"
-increment(mut n: Int) {
+    let bad_src = r#"fn increment(mut n: Int) {
     n += 1
 }
 
-main() {
+fn main() {
     count := 10
     increment(count)
 }
@@ -593,7 +583,7 @@ import std.strings
 import std.fs
 import std.env
 
-main() {{
+fn main() {{
     print(math.abs(-7))
     print(math.min(3, 9))
     print(math.max(3, 9))
@@ -664,15 +654,14 @@ fn hinted_none_return_in_native_codegen() {
     let swan_src = dir.join("main.swan");
     std::fs::write(
         &swan_src,
-        r#"
-maybe(flag: Bool) -> Option<Int> {
+        r#"fn maybe(flag: Bool) -> Option<Int> {
     if !flag {
         return None
     }
     Some(42)
 }
 
-main() {
+fn main() {
     match maybe(false) {
         Some(v) => print(v),
         None => print("none"),
@@ -720,47 +709,45 @@ fn generics_closures_and_io_write_native_match_interpreter() {
     let swan_src = dir.join("main.swan");
     std::fs::write(
         &swan_src,
-        r#"
-import std.io
+        r#"import std.io
 
 enum Choice<T> {
-    Pick(T),
-    Empty,
+    Pick(T)
+    Empty
 }
 
-id<T>(own x: T) -> T {
+fn id<T>(own x: T) -> T {
     x
 }
 
-first<T>(xs: [T]) -> T {
+fn first<T>(xs: [T]) -> T {
     xs[0]
 }
 
-apply(f: (Int) -> Int, x: Int) -> Int {
+fn apply(f: (Int) -> Int, x: Int) -> Int {
     f(x)
 }
 
-times_ten(n: Int) -> Int {
+fn times_ten(n: Int) -> Int {
     n * 10
 }
 
-main() {
+fn main() {
     io.write("res=")
     print(id(7))
     print(id("ok"))
     print(first([11, 22, 33]))
-
     c := Choice.Pick(55)
     match c {
         Choice.Pick(v) => print(v),
         Choice.Empty => print(0),
     }
-
     factor := 3
     mul := (x: Int) => x * factor
     print(apply(mul, 4))
     print(apply(times_ten, 6))
-    print(5 |> ((n: Int) => n + 2))
+    print(5
+        |> (n: Int) => n + 2)
 }
 "#,
     )
@@ -800,30 +787,27 @@ fn references_work_in_both_interpreter_and_native_exe() {
     let swan_src = dir.join("main.swan");
     std::fs::write(
         &swan_src,
-        r#"
-struct Point {
-    x: Int,
-    y: Int,
+        r#"struct Point {
+    x: Int
+    y: Int
 }
 
-bump(p: &mut Int) {
+fn bump(p: &mut Int) {
     *p += 5
 }
 
-read_x(p: &Point) -> Int {
+fn read_x(p: &Point) -> Int {
     p.x
 }
 
-main() {
+fn main() {
     mut a := 10
     r1 := &a
     print(*r1)
-
     r2 := &mut a
     *r2 = 20
     bump(r2)
     print(a)
-
     pt := Point { x: 7, y: 9 }
     pr := &pt
     print(read_x(pr))
@@ -866,48 +850,45 @@ fn generic_impl_traits_and_drop_work_in_both_interpreter_and_native_exe() {
     let swan_src = dir.join("main.swan");
     std::fs::write(
         &swan_src,
-        r#"
-struct Box<T> {
-    val: T,
+        r#"struct Box<T> {
+    val: T
 }
 
 impl Box<T> {
-    get(self) -> T {
+    fn get(self) -> T {
         self.val
     }
 }
 
 trait Show {
-    show(self) -> String
+    fn show(self) -> String
 }
 
 struct Tag {
-    name: String,
+    name: String
 }
 
 impl Show for Tag {
-    show(self) -> String {
+    fn show(self) -> String {
         "tag:\(self.name)"
     }
 }
 
 struct Guard {
-    label: String,
+    label: String
 }
 
 impl Drop for Guard {
-    drop(mut self) {
+    fn drop(mut self) {
         print("drop:\(self.label)")
     }
 }
 
-main() {
+fn main() {
     b := Box { val: 42 }
     print(b.get())
-
     t := Tag { name: "v1" }
     print(t.show())
-
     g1 := Guard { label: "first" }
     g2 := Guard { label: "second" }
     print("body")
@@ -950,16 +931,15 @@ fn std_time_and_sync_concurrency_work_in_both_interpreter_and_native_exe() {
     let swan_src = dir.join("main.swan");
     std::fs::write(
         &swan_src,
-        r#"
-import std.time
+        r#"import std.time
+
 import std.sync
 
-main() {
+fn main() {
     t0 := time.now_ms()
     time.sleep_ms(5)
     t1 := time.now_ms()
     print(t1 >= t0)
-
     base := 10
     h1 := sync.spawn(() => base + 5)
     h2 := sync.spawn(() => base * 3)
@@ -1003,10 +983,9 @@ fn conversions_parsing_and_math_extras_work_in_both_interp_and_native() {
     let swan_src = dir.join("main.swan");
     std::fs::write(
         &swan_src,
-        r#"
-import std.math
+        r#"import std.math
 
-main() {
+fn main() {
     a := 7 as Float
     b := 3.9 as Int
     c := 'A' as Int
@@ -1017,13 +996,11 @@ main() {
     print(c)
     print(d)
     print(e)
-
     print(42.to_float())
     print(2.75.to_int())
     print(false.to_int())
     print(99.to_string())
     print(true.to_string())
-
     match "  -123 ".parse_int() {
         Some(n) => print(n),
         None => print(0),
@@ -1036,10 +1013,8 @@ main() {
         Some(f) => print(f),
         None => print(0.0),
     }
-
     print("".is_empty())
     print("abc".chars().len())
-
     mut xs := [10, 20]
     print(xs.is_empty())
     match xs.pop() {
@@ -1047,7 +1022,6 @@ main() {
         None => print(-1),
     }
     print(xs.len())
-
     print(math.sin(0.0))
     print(math.cos(0.0))
     r := math.rand_int(1, 10)
@@ -1094,26 +1068,25 @@ fn trait_bounds_enforced_and_monomorphized_in_native_and_interp() {
     let swan_src = dir.join("main.swan");
     std::fs::write(
         &swan_src,
-        r#"
-trait Show {
-    show(self) -> String
+        r#"trait Show {
+    fn show(self) -> String
 }
 
 struct Item {
-    name: String,
+    name: String
 }
 
 impl Show for Item {
-    show(self) -> String {
+    fn show(self) -> String {
         "item:\(self.name)"
     }
 }
 
-print_shown<T: Show>(x: T) {
+fn print_shown<T: Show>(x: T) {
     print(x.show())
 }
 
-main() {
+fn main() {
     it := Item { name: "bolt" }
     print_shown(it)
 }
@@ -1143,17 +1116,19 @@ main() {
     assert_eq!(native_out, interp_out);
     assert_eq!(native_out, "item:bolt\n");
 
-    let bad_src = r#"
-trait Show {
-    show(self) -> String
+    let bad_src = r#"trait Show {
+    fn show(self) -> String
 }
+
 struct Plain {
-    x: Int,
+    x: Int
 }
-print_shown<T: Show>(x: T) {
+
+fn print_shown<T: Show>(x: T) {
     print(x.show())
 }
-main() {
+
+fn main() {
     p := Plain { x: 1 }
     print_shown(p)
 }
@@ -1206,7 +1181,7 @@ import std.env
 import std.process
 import std.net
 
-main() {{
+fn main() {{
     m := collections.map_new()
     collections.map_set(m, "b", 20)
     collections.map_set(m, "a", 10)
@@ -1321,27 +1296,37 @@ fn if_let_unsafe_async_and_array_iterators_match_native_and_interp() {
     std::fs::create_dir_all(&dir).unwrap();
 
     let swan_src = dir.join("main.swan");
-    let src = r#"
-maybe_double(flag: Bool, n: Int) -> Option<Int> {
-    if flag { Some(n * 2) } else { None }
+    let src = r#"fn maybe_double(flag: Bool, n: Int) -> Option<Int> {
+    if flag {
+        Some(n * 2)
+    } else {
+        None
+    }
 }
 
-main() {
-    a := if let Some(v) = maybe_double(true, 21) { v } else { 0 }
-    b := if let Some(v) = maybe_double(false, 21) { v } else { -1 }
+fn main() {
+    a := if let Some(v) = maybe_double(true, 21) {
+        v
+    } else {
+        0
+    }
+    b := if let Some(v) = maybe_double(false, 21) {
+        v
+    } else {
+        -1
+    }
     print(a)
     print(b)
-
     u := unsafe {
         x := 10
         x + 32
     }
     print(u)
-
     base := 100
-    fut := async { base + 23 }
+    fut := async {
+        base + 23
+    }
     print(await fut)
-
     nums := [1, 2, 3, 4, 5]
     evens := nums.filter(x => x % 2 == 0)
     doubled := evens.map(x => x * 10)
@@ -1398,7 +1383,7 @@ import std.mem
 import std.sync
 import std.net
 
-main() {{
+fn main() {{
     b := mem.box_new(10)
     print(mem.box_get(b))
     mem.box_set(b, 25)
@@ -1489,20 +1474,20 @@ fn wildcard_discard_empty_array_string_concat_and_threaded_interp_match_native()
     std::fs::create_dir_all(&dir).unwrap();
 
     let swan_src = dir.join("main.swan");
-    let src = r#"
-import std.sync
+    let src = r#"import std.sync
+
 import std.time
 
-helper() -> Int { 7 }
+fn helper() -> Int {
+    7
+}
 
-main() {
+fn main() {
     _ := helper()
     _ := helper()
-
     mut words: [String] := []
     words.push("Swan" + " " + "Lang")
     print(words[0])
-
     ch := sync.chan_new()
     h := sync.spawn(() => sync.chan_recv(ch) * 2)
     time.sleep_ms(20)
@@ -1544,18 +1529,17 @@ fn tuple_destructuring_generic_map_and_set_match_native_and_interp() {
     std::fs::create_dir_all(&dir).unwrap();
 
     let swan_src = dir.join("main.swan");
-    let src = r#"
-pair() -> (Int, Int) { (10, 20) }
+    let src = r#"fn pair() -> (Int, Int) {
+    (10, 20)
+}
 
-main() {
+fn main() {
     (a, mut b) := pair()
     b += 5
     print("\(a)-\(b)")
-
     (_, tag) := (999, "ok")
     print(tag)
-
-    mut scores := { "alice": 100, "bob": 200 }
+    mut scores := {"alice": 100, "bob": 200}
     scores.set("alice", 150)
     print(scores.len())
     print(scores.has("bob"))
@@ -1564,25 +1548,21 @@ main() {
     }
     print(scores.remove("bob"))
     print(scores.len())
-
     mut m2: Map<Int, String> := Map.new()
     m2.set(7, "seven")
     if let Some(w) = m2.get(7) {
         print(w)
     }
-
-    mut nums := #{ 1, 2, 2, 3 }
+    mut nums := #{1, 2, 2, 3}
     print(nums.len())
     print(nums.insert(4))
     print(nums.insert(2))
     print(nums.has(3))
     print(nums.remove(1))
     print(nums.len())
-
     mut s2: Set<String> := Set.new()
     _ := s2.insert("hi")
     print(s2.has("hi"))
-
     s3 := Set.from(["x", "y", "x"])
     print(s3.len())
 }
@@ -1625,7 +1605,7 @@ main() {
 fn rejects_implicit_return_of_reference_to_local() {
     // CRIT-1: trailing-expression (implicit) return of &local must be E0515,
     // exactly like the explicit `return &x` form.
-    let src = "make() -> &Int { x := 42; &x }\nmain() { print(*make()) }\n";
+    let src = "fn make() -> &Int {\n    x := 42\n    &x\n}\n\nfn main() {\n    print(*make())\n}\n";
     let err =
         check_source("dangling.swan", src).expect_err("implicit return of &local must be rejected");
     assert!(err.contains("E0515"), "expected E0515 in: {err}");
@@ -1633,13 +1613,13 @@ fn rejects_implicit_return_of_reference_to_local() {
     assert!(err.contains("E0515"), "expected E0515 in: {err}");
 
     // Block-wrapped implicit return must be caught too.
-    let src2 = "make() -> &Int { x := 42; { &x } }\nmain() { print(*make()) }\n";
+    let src2 = "fn make() -> &Int {\n    x := 42\n    {\n        &x\n    }\n}\n\nfn main() {\n    print(*make())\n}\n";
     let err = check_source("dangling2.swan", src2)
         .expect_err("block-wrapped implicit return of &local must be rejected");
     assert!(err.contains("E0515"), "expected E0515 in: {err}");
 
     // Returning a reference to a parameter remains legal.
-    let ok_src = "pass_ref(r: &Int) -> &Int { r }\nmain() { v := 7; print(*pass_ref(&v)) }\n";
+    let ok_src = "fn pass_ref(r: &Int) -> &Int {\n    r\n}\n\nfn main() {\n    v := 7\n    print(*pass_ref(&v))\n}\n";
     let out = run_to_string(ok_src).expect("returning param ref should succeed");
     assert_eq!(out, "7\n");
 }
@@ -1647,11 +1627,11 @@ fn rejects_implicit_return_of_reference_to_local() {
 #[test]
 fn check_rejects_missing_and_missigned_main() {
     // HIGH-2: `swan check` must enforce the same main rules as `swan run`.
-    let err = check_source("nomain.swan", "foo() -> Int { 1 }\n")
+    let err = check_source("nomain.swan", "fn foo() -> Int {\n    1\n}\n")
         .expect_err("check must reject missing main");
     assert!(err.contains("E0401"), "expected E0401 in: {err}");
 
-    let err = check_source("badmain.swan", "main(n: Int) { print(n) }\n")
+    let err = check_source("badmain.swan", "fn main(n: Int) {\n    print(n)\n}\n")
         .expect_err("check must reject wrong main signature");
     assert!(err.contains("E0400"), "expected E0400 in: {err}");
 }
@@ -1659,9 +1639,9 @@ fn check_rejects_missing_and_missigned_main() {
 #[test]
 fn interp_traps_box_use_after_free_and_double_free() {
     // CRIT-3 (interpreter side): freed handles must trap, not silently read 0.
-    let use_after_free = r#"
-import std.mem
-main() {
+    let use_after_free = r#"import std.mem
+
+fn main() {
     h := mem.box_new(99)
     mem.box_free(h)
     print(mem.box_get(h))
@@ -1670,9 +1650,9 @@ main() {
     let err = run_to_string(use_after_free).expect_err("box use-after-free must trap");
     assert!(err.contains("box"), "expected box handle error in: {err}");
 
-    let double_free = r#"
-import std.mem
-main() {
+    let double_free = r#"import std.mem
+
+fn main() {
     h := mem.box_new(99)
     mem.box_free(h)
     mem.box_free(h)
@@ -1707,7 +1687,10 @@ fn compile_and_run_native(test_name: &str, src: &str) -> std::process::Output {
 fn native_traps_on_integer_overflow() {
     // HIGH-1: native build must trap on overflow like the interpreter,
     // not silently wrap.
-    let out = compile_and_run_native("overflow", "main() { print(9223372036854775807 + 1) }\n");
+    let out = compile_and_run_native(
+        "overflow",
+        "fn main() {\n    print(9223372036854775807 + 1)\n}\n",
+    );
     assert!(!out.status.success(), "native overflow must exit non-zero");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -1720,9 +1703,9 @@ fn native_traps_on_integer_overflow() {
 fn native_traps_on_box_double_free() {
     // CRIT-3 (native side): double-free must be a clean trap (non-zero exit,
     // diagnostic on stderr), not a heap-corruption abort.
-    let src = r#"
-import std.mem
-main() {
+    let src = r#"import std.mem
+
+fn main() {
     h := mem.box_new(99)
     print(mem.box_get(h))
     mem.box_free(h)
@@ -1745,10 +1728,16 @@ main() {
 #[test]
 fn native_and_interp_agree_on_placeholder_printing() {
     // MED-1: composite values print the same placeholder in both engines.
-    let src = r#"
-enum Status { Pending Done }
-struct P { x: Int }
-main() {
+    let src = r#"enum Status {
+    Pending
+    Done
+}
+
+struct P {
+    x: Int
+}
+
+fn main() {
     print(Ok(42))
     print(Status.Done)
     print(P { x: 1 })
@@ -1768,7 +1757,10 @@ main() {
 fn native_stdout_is_byte_exact_no_crlf_translation() {
     // MED-3 (Windows): generated C must put stdout in binary mode so
     // embedded \n is not translated to \r\n.
-    let out = compile_and_run_native("crlf", "main() { print(\"a\\nb\"); print(\"c\") }\n");
+    let out = compile_and_run_native(
+        "crlf",
+        "fn main() {\n    print(\"a\\nb\")\n    print(\"c\")\n}\n",
+    );
     assert!(out.status.success());
     assert_eq!(out.stdout, b"a\nb\nc\n".to_vec());
 }
@@ -1783,18 +1775,222 @@ fn deep_recursion_within_limit_succeeds_and_beyond_limit_errors_gracefully() {
     // stays fast there; release builds handle much deeper recursion.
     let ok_depth = if cfg!(debug_assertions) { 2000 } else { 5000 };
     let ok_src = format!(
-        "count(n: Int) -> Int {{ if n == 0 {{ 0 }} else {{ count(n - 1) }} }}\nmain() {{ print(count({ok_depth})) }}\n"
+        "fn count(n: Int) -> Int {{\n    if n == 0 {{\n        0\n    }} else {{\n        count(n - 1)\n    }}\n}}\n\nfn main() {{\n    print(count({}))\n}}\n",
+        ok_depth
     );
     let out = run_to_string(&ok_src).expect("deep recursion within limit should succeed");
     assert_eq!(out, "0\n");
 
     #[cfg(not(debug_assertions))]
     {
-        let deep_src = "count(n: Int) -> Int { if n == 0 { 0 } else { count(n - 1) } }\nmain() { print(count(100000)) }\n";
+        let deep_src = "fn count(n: Int) -> Int {\n    if n == 0 {\n        0\n    } else {\n        count(n - 1)\n    }\n}\n\nfn main() {\n    print(count(100000))\n}\n";
         let err = run_to_string(deep_src).expect_err("depth beyond guard must error gracefully");
         assert!(
             err.contains("maximum recursion depth"),
             "expected recursion-depth error in: {err}"
         );
     }
+}
+
+fn fn_parity(test_name: &str, src: &str) -> String {
+    let interp_out = run_to_string(src).expect("interpreter run should succeed");
+    let native = compile_and_run_native(test_name, src);
+    assert!(
+        native.status.success(),
+        "native run failed: {}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    let native_out = String::from_utf8(native.stdout).expect("native output utf-8");
+    assert_eq!(native_out, interp_out, "interp/native output mismatch");
+    interp_out
+}
+
+#[test]
+fn fn_keyword_required_everywhere() {
+    // Top-level function without `fn` is rejected with a focused diagnostic.
+    let err = check_source("t.swan", "main() { print(1) }")
+        .expect_err("bare top-level declaration must be rejected");
+    assert!(err.contains("expected `fn`"), "got: {err}");
+
+    // impl method without `fn` is rejected.
+    let err = check_source(
+        "t.swan",
+        "struct P { x: Int }\nimpl P { get(self) -> Int { self.x } }\nfn main() { print(P { x: 1 }.get()) }",
+    )
+    .expect_err("bare impl method must be rejected");
+    assert!(err.contains("expected `fn`"), "got: {err}");
+
+    // trait signature without `fn` is rejected.
+    let err = check_source(
+        "t.swan",
+        "trait T { show(self) -> Int }\nstruct P { x: Int }\nimpl T for P { fn show(self) -> Int { self.x } }\nfn main() { print(P { x: 1 }.show()) }",
+    )
+    .expect_err("bare trait signature must be rejected");
+    assert!(err.contains("expected `fn`"), "got: {err}");
+}
+
+#[test]
+fn nested_fn_basic_recursion_and_siblings_match_native() {
+    let out = fn_parity(
+        "nested_basic",
+        "fn fact(n: Int) -> Int {\n    fn go(k: Int, acc: Int) -> Int {\n        if k <= 1 { acc } else { go(k - 1, acc * k) }\n    }\n    go(n, 1)\n}\nfn main() { print(fact(6)) }",
+    );
+    assert_eq!(out, "720\n");
+
+    // Earlier sibling and top-level functions are callable from a nested fn.
+    let out = fn_parity(
+        "nested_sibling",
+        "fn base() -> Int { 100 }\nfn main() {\n    fn one() -> Int { base() + 1 }\n    fn two() -> Int { one() + 1 }\n    print(two())\n}",
+    );
+    assert_eq!(out, "102\n");
+
+    // Nested fn inside a nested fn (depth 2), self-recursive at each level.
+    let out = fn_parity(
+        "nested_depth2",
+        "fn main() {\n    fn outer(n: Int) -> Int {\n        fn inner(k: Int) -> Int { if k <= 0 { 0 } else { inner(k - 1) + 1 } }\n        inner(n)\n    }\n    print(outer(5))\n}",
+    );
+    assert_eq!(out, "5\n");
+}
+
+#[test]
+fn nested_fn_shadowing_and_first_class_use() {
+    // A nested fn shadows a top-level fn in its block.
+    let out = fn_parity(
+        "nested_shadow",
+        "fn val() -> Int { 1 }\nfn main() {\n    fn val() -> Int { 2 }\n    print(val())\n}",
+    );
+    assert_eq!(out, "2\n");
+
+    // Nested fn name is a function value usable by higher-order functions.
+    let out = fn_parity(
+        "nested_value",
+        "fn apply(f: (Int) -> Int, x: Int) -> Int { f(x) }\nfn main() {\n    fn inc(n: Int) -> Int { n + 1 }\n    print(apply(inc, 41))\n}",
+    );
+    assert_eq!(out, "42\n");
+}
+
+#[test]
+fn nested_fn_param_modes_and_generics_match_native() {
+    let out = fn_parity(
+        "nested_modes",
+        "fn main() {\n    fn bump(mut x: Int) -> Int { x += 1; x }\n    fn shout(own s: String) -> String { \"\\(s)!\" }\n    mut v := 41\n    print(bump(v))\n    print(shout(\"go\"))\n}",
+    );
+    assert_eq!(out, "42\ngo!\n");
+
+    let out = fn_parity(
+        "nested_generic",
+        "fn main() {\n    fn id<T>(own v: T) -> T { v }\n    print(id(7))\n    print(id(\"hi\"))\n}",
+    );
+    assert_eq!(out, "7\nhi\n");
+}
+
+#[test]
+fn nested_fn_inside_impl_method_matches_native() {
+    let out = fn_parity(
+        "nested_method",
+        "struct Acc { base: Int }\nimpl Acc {\n    fn total(self, n: Int) -> Int {\n        fn add(a: Int, b: Int) -> Int { a + b }\n        add(self.base, n)\n    }\n}\nfn main() { print(Acc { base: 40 }.total(2)) }",
+    );
+    assert_eq!(out, "42\n");
+}
+
+#[test]
+fn nested_fn_capture_is_rejected_e0205() {
+    // Capturing an enclosing local.
+    let err = check_source(
+        "t.swan",
+        "fn main() {\n    x := 5\n    fn get() -> Int { x }\n    print(get())\n}",
+    )
+    .expect_err("capture of enclosing local must be rejected");
+    assert!(err.contains("E0205"), "got: {err}");
+
+    // Capturing an enclosing parameter.
+    let err = check_source(
+        "t.swan",
+        "fn outer(p: Int) -> Int {\n    fn get() -> Int { p }\n    get()\n}\nfn main() { print(outer(3)) }",
+    )
+    .expect_err("capture of enclosing parameter must be rejected");
+    assert!(err.contains("E0205"), "got: {err}");
+
+    // Closures, by contrast, still capture enclosing locals.
+    let out =
+        run_to_string("fn main() {\n    x := 3\n    f := (n: Int) => n + x\n    print(f(4))\n}")
+            .expect("closure capture should succeed");
+    assert_eq!(out, "7\n");
+
+    // A closure inside a nested fn may capture the nested fn's own parameter.
+    let out = fn_parity(
+        "nested_closure",
+        "fn main() {\n    fn inner(a: Int) -> Int { g := (n: Int) => n + a; g(1) }\n    print(inner(10))\n}",
+    );
+    assert_eq!(out, "11\n");
+}
+
+#[test]
+fn nested_fn_scoping_rules() {
+    // Use before declaration in the same block.
+    let err = check_source(
+        "t.swan",
+        "fn main() { print(later())\n    fn later() -> Int { 1 } }",
+    )
+    .expect_err("use before declaration must be rejected");
+    assert!(err.contains("E0200"), "got: {err}");
+
+    // No mutual recursion between siblings (later sibling not yet visible).
+    let err = check_source(
+        "t.swan",
+        "fn main() {\n    fn a() -> Int { b() }\n    fn b() -> Int { 2 }\n    print(a())\n}",
+    )
+    .expect_err("forward sibling reference must be rejected");
+    assert!(err.contains("E0200"), "got: {err}");
+
+    // Visibility ends at the end of the enclosing block.
+    let err = check_source(
+        "t.swan",
+        "fn main() {\n    if true { fn hidden() -> Int { 1 } print(hidden()) }\n    print(hidden())\n}",
+    )
+    .expect_err("use after enclosing block must be rejected");
+    assert!(err.contains("E0200"), "got: {err}");
+
+    // Duplicate declaration in the same scope.
+    let err = check_source(
+        "t.swan",
+        "fn main() {\n    fn dup() -> Int { 1 }\n    fn dup() -> Int { 2 }\n    print(dup())\n}",
+    )
+    .expect_err("same-scope redeclaration must be rejected");
+    assert!(err.contains("E0201"), "got: {err}");
+}
+
+#[test]
+fn nested_fn_loop_and_ownership_barriers() {
+    // break inside a nested fn does not refer to the enclosing loop.
+    let err = check_source(
+        "t.swan",
+        "fn main() {\n    loop { fn f() { break } f() }\n}",
+    )
+    .expect_err("break across nested fn boundary must be rejected");
+    assert!(err.contains("E0202"), "got: {err}");
+
+    // Returning a reference to a nested fn's local is still E0515.
+    let err = check_source(
+        "t.swan",
+        "fn outer() -> &Int {\n    fn inner() -> &Int { v := 42; &v }\n    inner()\n}\nfn main() { print(*outer()) }",
+    )
+    .expect_err("dangling reference from nested fn must be rejected");
+    assert!(err.contains("E0515"), "got: {err}");
+}
+
+#[test]
+fn nested_fn_rejected_by_llvm_backend() {
+    let dir = std::env::temp_dir().join("swan_nested_llvm_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.swan");
+    std::fs::write(
+        &path,
+        "fn main() {\n    fn helper() -> Int { 1 }\n    print(helper())\n}\n",
+    )
+    .unwrap();
+    let err = swan::llvm::compile_file_to_llvm_ir(&path)
+        .expect_err("LLVM backend must reject nested functions explicitly");
+    assert!(err.contains("nested functions"), "got: {err}");
 }

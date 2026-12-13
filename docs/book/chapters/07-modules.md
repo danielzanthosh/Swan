@@ -10,14 +10,14 @@ Declarations are module-private by default. Mark items `pub` to export them acro
 
 ```swan
 // src/math_utils.swan
-pub square(x: Int) -> Int { x * x }
+pub fn square(x: Int) -> Int { x * x }
 ```
 
 ```swan
 // src/main.swan
 import math_utils
 
-main() {
+fn main() {
 print(math_utils.square(6))
 }
 ```

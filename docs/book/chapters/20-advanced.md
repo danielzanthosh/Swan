@@ -5,7 +5,7 @@
 Use `unsafe { ... }` to explicitly mark low-level or unchecked operations while keeping the surrounding code clearly audited:
 
 ```swan
-main() {
+fn main() {
 val := unsafe { 20 + 22 }
 print(val)
 }

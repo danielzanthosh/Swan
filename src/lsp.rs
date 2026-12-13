@@ -406,6 +406,35 @@ impl LspServer {
                                     Json::Array(vec![Json::Str(".".into())]),
                                 )]),
                             ),
+                            (
+                                "semanticTokensProvider",
+                                Json::obj(vec![
+                                    (
+                                        "legend",
+                                        Json::obj(vec![
+                                            (
+                                                "tokenTypes",
+                                                Json::Array(
+                                                    SEMANTIC_TOKEN_TYPES
+                                                        .iter()
+                                                        .map(|s| Json::Str((*s).into()))
+                                                        .collect(),
+                                                ),
+                                            ),
+                                            (
+                                                "tokenModifiers",
+                                                Json::Array(
+                                                    SEMANTIC_TOKEN_MODIFIERS
+                                                        .iter()
+                                                        .map(|s| Json::Str((*s).into()))
+                                                        .collect(),
+                                                ),
+                                            ),
+                                        ]),
+                                    ),
+                                    ("full", Json::Bool(true)),
+                                ]),
+                            ),
                         ]),
                     ),
                     (
@@ -522,6 +551,16 @@ impl LspServer {
             }
             "textDocument/completion" => {
                 let res = self.handle_completion(params);
+                if let Some(req_id) = id {
+                    outgoing.push(Json::obj(vec![
+                        ("jsonrpc", Json::Str("2.0".into())),
+                        ("id", req_id),
+                        ("result", res),
+                    ]));
+                }
+            }
+            "textDocument/semanticTokens/full" => {
+                let res = self.handle_semantic_tokens(params);
                 if let Some(req_id) = id {
                     outgoing.push(Json::obj(vec![
                         ("jsonrpc", Json::Str("2.0".into())),
@@ -1067,5 +1106,569 @@ mod tests {
         let (hover_out, _) = server.handle_message(&hover);
         let encoded = hover_out[0].encode();
         assert!(encoded.contains("Int"));
+
+        let sem = parse_json(
+            r#"{"jsonrpc":"2.0","id":3,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":"file:///test.swan"}}}"#,
+        )
+        .unwrap();
+        let (sem_out, _) = server.handle_message(&sem);
+        let data = sem_out[0].get("result").unwrap().get("data").unwrap();
+        match data {
+            Json::Array(arr) => assert!(!arr.is_empty() && arr.len() % 5 == 0),
+            other => panic!("expected semantic token data array, got {:?}", other),
+        }
+    }
+}
+
+const SEMANTIC_TOKEN_TYPES: &[&str] = &[
+    "function",
+    "method",
+    "parameter",
+    "variable",
+    "type",
+    "struct",
+    "enum",
+    "enumMember",
+    "property",
+    "namespace",
+    "typeParameter",
+];
+
+const SEMANTIC_TOKEN_MODIFIERS: &[&str] = &["declaration", "readonly", "defaultLibrary"];
+
+const TOK_FUNCTION: u32 = 0;
+const TOK_METHOD: u32 = 1;
+const TOK_PARAMETER: u32 = 2;
+const TOK_VARIABLE: u32 = 3;
+const TOK_TYPE: u32 = 4;
+const TOK_STRUCT: u32 = 5;
+const TOK_ENUM: u32 = 6;
+const TOK_ENUM_MEMBER: u32 = 7;
+const TOK_PROPERTY: u32 = 8;
+const TOK_NAMESPACE: u32 = 9;
+
+const MOD_DECLARATION: u32 = 1 << 0;
+const MOD_READONLY: u32 = 1 << 1;
+const MOD_DEFAULT_LIBRARY: u32 = 1 << 2;
+
+#[derive(Clone, Copy)]
+struct SemToken {
+    start: u32,
+    end: u32,
+    kind: u32,
+    mods: u32,
+}
+
+impl LspServer {
+    fn handle_semantic_tokens(&self, params: Option<&Json>) -> Json {
+        let Some(uri) = params
+            .and_then(|p| p.get("textDocument"))
+            .and_then(|td| td.get("uri"))
+            .and_then(|u| u.as_str())
+        else {
+            return Json::obj(vec![("data", Json::Array(Vec::new()))]);
+        };
+        let Some(doc) = self.docs.get(uri) else {
+            return Json::obj(vec![("data", Json::Array(Vec::new()))]);
+        };
+
+        let file = doc.sources.get(doc.fid);
+        let mut tokens = Vec::new();
+        for item in &doc.program.items {
+            collect_item_tokens(item, doc, file, &mut tokens);
+        }
+
+        tokens.sort_by_key(|t| (t.start, t.end));
+        let mut data = Vec::with_capacity(tokens.len() * 5);
+        let mut prev_line = 0usize;
+        let mut prev_col = 0usize;
+        let mut last_end = 0u32;
+
+        for tok in tokens {
+            if tok.end <= tok.start || tok.start < last_end {
+                continue;
+            }
+            let (sl, sc) = file.line_col(tok.start);
+            let (el, ec) = file.line_col(tok.end);
+            if sl != el {
+                continue;
+            }
+            let line = sl.saturating_sub(1);
+            let col = sc.saturating_sub(1);
+            let len = ec.saturating_sub(sc);
+            if len == 0 {
+                continue;
+            }
+            let delta_line = line - prev_line;
+            let delta_start = if delta_line == 0 { col - prev_col } else { col };
+            data.push(Json::Int(delta_line as i64));
+            data.push(Json::Int(delta_start as i64));
+            data.push(Json::Int(len as i64));
+            data.push(Json::Int(tok.kind as i64));
+            data.push(Json::Int(tok.mods as i64));
+            prev_line = line;
+            prev_col = col;
+            last_end = tok.end;
+        }
+
+        Json::obj(vec![("data", Json::Array(data))])
+    }
+}
+
+fn find_name_span(file: &SourceFile, container: Span, name: &str) -> Option<Span> {
+    let start = container.start as usize;
+    let end = (container.end as usize).min(file.source.len());
+    if start >= end || name.is_empty() {
+        return None;
+    }
+    let slice = &file.source[start..end];
+    let rel = slice.find(name)?;
+    let abs_start = (start + rel) as u32;
+    Some(Span::new(
+        container.file,
+        abs_start,
+        abs_start + name.len() as u32,
+    ))
+}
+
+fn push_type_tokens(ty: &TypeExpr, doc: &AnalyzedDoc, file: &SourceFile, out: &mut Vec<SemToken>) {
+    match ty {
+        TypeExpr::Named {
+            name,
+            type_args,
+            span,
+        } => {
+            let name_str = doc.interner.resolve(*name);
+            let is_builtin = matches!(
+                name_str,
+                "Int" | "Float" | "Bool" | "Char" | "String" | "Option" | "Result"
+            );
+            if let Some(ns) = find_name_span(file, *span, name_str) {
+                let (kind, mods) = if is_builtin {
+                    (TOK_TYPE, MOD_DEFAULT_LIBRARY)
+                } else {
+                    (TOK_TYPE, 0)
+                };
+                out.push(SemToken {
+                    start: ns.start,
+                    end: ns.end,
+                    kind,
+                    mods,
+                });
+            }
+            for arg in type_args {
+                push_type_tokens(arg, doc, file, out);
+            }
+        }
+        TypeExpr::Array { elem, .. } => push_type_tokens(elem, doc, file, out),
+        TypeExpr::Tuple { elems, .. } => {
+            for e in elems {
+                push_type_tokens(e, doc, file, out);
+            }
+        }
+        TypeExpr::Function { params, ret, .. } => {
+            for p in params {
+                push_type_tokens(p, doc, file, out);
+            }
+            push_type_tokens(ret, doc, file, out);
+        }
+        TypeExpr::Unit { .. } => {}
+    }
+}
+
+fn collect_fn_tokens(
+    f: &FnDecl,
+    is_method: bool,
+    doc: &AnalyzedDoc,
+    file: &SourceFile,
+    out: &mut Vec<SemToken>,
+) {
+    out.push(SemToken {
+        start: f.name_span.start,
+        end: f.name_span.end,
+        kind: if is_method { TOK_METHOD } else { TOK_FUNCTION },
+        mods: MOD_DECLARATION,
+    });
+    for param in &f.params {
+        if !param.is_self {
+            let name_str = doc.interner.resolve(param.name);
+            if let Some(ns) = find_name_span(file, param.span, name_str) {
+                let mods = if param.mode == ParamMode::Mut {
+                    MOD_DECLARATION
+                } else {
+                    MOD_DECLARATION | MOD_READONLY
+                };
+                out.push(SemToken {
+                    start: ns.start,
+                    end: ns.end,
+                    kind: TOK_PARAMETER,
+                    mods,
+                });
+            }
+        }
+        if let Some(ty) = &param.ty {
+            push_type_tokens(ty, doc, file, out);
+        }
+    }
+    if let Some(ret) = &f.return_type {
+        push_type_tokens(ret, doc, file, out);
+    }
+    collect_block_tokens(&f.body, doc, file, out);
+}
+
+fn collect_item_tokens(item: &Item, doc: &AnalyzedDoc, file: &SourceFile, out: &mut Vec<SemToken>) {
+    match item {
+        Item::Function(f) => collect_fn_tokens(f, false, doc, file, out),
+        Item::Struct(s) => {
+            out.push(SemToken {
+                start: s.name_span.start,
+                end: s.name_span.end,
+                kind: TOK_STRUCT,
+                mods: MOD_DECLARATION,
+            });
+            for field in &s.fields {
+                out.push(SemToken {
+                    start: field.name_span.start,
+                    end: field.name_span.end,
+                    kind: TOK_PROPERTY,
+                    mods: MOD_DECLARATION,
+                });
+                push_type_tokens(&field.ty, doc, file, out);
+            }
+        }
+        Item::Enum(e) => {
+            out.push(SemToken {
+                start: e.name_span.start,
+                end: e.name_span.end,
+                kind: TOK_ENUM,
+                mods: MOD_DECLARATION,
+            });
+            for v in &e.variants {
+                out.push(SemToken {
+                    start: v.name_span.start,
+                    end: v.name_span.end,
+                    kind: TOK_ENUM_MEMBER,
+                    mods: MOD_DECLARATION,
+                });
+                for vf in &v.fields {
+                    push_type_tokens(&vf.ty, doc, file, out);
+                }
+            }
+        }
+        Item::Impl(imp) => {
+            out.push(SemToken {
+                start: imp.target_span.start,
+                end: imp.target_span.end,
+                kind: TOK_STRUCT,
+                mods: 0,
+            });
+            for m in &imp.methods {
+                collect_fn_tokens(m, true, doc, file, out);
+            }
+        }
+        Item::Import(imp) => {
+            for seg in &imp.path {
+                let seg_str = doc.interner.resolve(*seg);
+                if let Some(ns) = find_name_span(file, imp.span, seg_str) {
+                    out.push(SemToken {
+                        start: ns.start,
+                        end: ns.end,
+                        kind: TOK_NAMESPACE,
+                        mods: 0,
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn collect_block_tokens(
+    block: &Block,
+    doc: &AnalyzedDoc,
+    file: &SourceFile,
+    out: &mut Vec<SemToken>,
+) {
+    for stmt in &block.stmts {
+        match stmt {
+            Stmt::VarDecl {
+                mutable,
+                name_span,
+                ty,
+                init,
+                ..
+            } => {
+                let mods = if *mutable {
+                    MOD_DECLARATION
+                } else {
+                    MOD_DECLARATION | MOD_READONLY
+                };
+                out.push(SemToken {
+                    start: name_span.start,
+                    end: name_span.end,
+                    kind: TOK_VARIABLE,
+                    mods,
+                });
+                if let Some(ty) = ty {
+                    push_type_tokens(ty, doc, file, out);
+                }
+                collect_expr_tokens(init, false, doc, file, out);
+            }
+            Stmt::Return {
+                value: Some(val), ..
+            } => collect_expr_tokens(val, false, doc, file, out),
+            Stmt::While { cond, body, .. } => {
+                collect_expr_tokens(cond, false, doc, file, out);
+                collect_block_tokens(body, doc, file, out);
+            }
+            Stmt::Loop { body, .. } => collect_block_tokens(body, doc, file, out),
+            Stmt::For {
+                var_span,
+                iter,
+                body,
+                ..
+            } => {
+                out.push(SemToken {
+                    start: var_span.start,
+                    end: var_span.end,
+                    kind: TOK_VARIABLE,
+                    mods: MOD_DECLARATION | MOD_READONLY,
+                });
+                collect_expr_tokens(iter, false, doc, file, out);
+                collect_block_tokens(body, doc, file, out);
+            }
+            Stmt::Expr { expr, .. } => collect_expr_tokens(expr, false, doc, file, out),
+            Stmt::Return { value: None, .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        }
+    }
+    if let Some(tail) = &block.tail {
+        collect_expr_tokens(tail, false, doc, file, out);
+    }
+}
+
+fn collect_pattern_tokens(
+    pat: &Pattern,
+    doc: &AnalyzedDoc,
+    _file: &SourceFile,
+    out: &mut Vec<SemToken>,
+) {
+    match pat {
+        Pattern::Binding { span, .. } => {
+            out.push(SemToken {
+                start: span.start,
+                end: span.end,
+                kind: TOK_VARIABLE,
+                mods: MOD_DECLARATION | MOD_READONLY,
+            });
+        }
+        Pattern::EnumVariant {
+            enum_span,
+            variant_span,
+            bindings,
+            ..
+        } => {
+            out.push(SemToken {
+                start: enum_span.start,
+                end: enum_span.end,
+                kind: TOK_ENUM,
+                mods: 0,
+            });
+            out.push(SemToken {
+                start: variant_span.start,
+                end: variant_span.end,
+                kind: TOK_ENUM_MEMBER,
+                mods: 0,
+            });
+            for b in bindings {
+                collect_pattern_tokens(b, doc, _file, out);
+            }
+        }
+        Pattern::Constructor {
+            name,
+            name_span,
+            bindings,
+            ..
+        } => {
+            let name_str = doc.interner.resolve(*name);
+            let mods = if matches!(name_str, "Some" | "None" | "Ok" | "Err") {
+                MOD_DEFAULT_LIBRARY
+            } else {
+                0
+            };
+            out.push(SemToken {
+                start: name_span.start,
+                end: name_span.end,
+                kind: TOK_ENUM_MEMBER,
+                mods,
+            });
+            for b in bindings {
+                collect_pattern_tokens(b, doc, _file, out);
+            }
+        }
+        Pattern::Wildcard(_) | Pattern::Literal(_, _) => {}
+    }
+}
+
+fn collect_expr_tokens(
+    expr: &Expr,
+    is_callee: bool,
+    doc: &AnalyzedDoc,
+    file: &SourceFile,
+    out: &mut Vec<SemToken>,
+) {
+    match &expr.kind {
+        ExprKind::Var(sym) => {
+            if let Some(def_id) = doc.resolution.node_to_def.get(&expr.id) {
+                let def = doc.resolution.def(*def_id);
+                let (kind, mods) = match def.kind {
+                    DefKind::Function => (TOK_FUNCTION, 0),
+                    DefKind::Method => (TOK_METHOD, 0),
+                    DefKind::BuiltinPrint | DefKind::BuiltinAssert | DefKind::BuiltinPanic => {
+                        (TOK_FUNCTION, MOD_DEFAULT_LIBRARY)
+                    }
+                    DefKind::StdBuiltin { .. } => (TOK_FUNCTION, MOD_DEFAULT_LIBRARY),
+                    DefKind::Struct => (TOK_STRUCT, 0),
+                    DefKind::Enum => (TOK_ENUM, 0),
+                    DefKind::EnumVariant => {
+                        let name_str = doc.interner.resolve(*sym);
+                        let mods = if matches!(name_str, "Some" | "None" | "Ok" | "Err") {
+                            MOD_DEFAULT_LIBRARY
+                        } else {
+                            0
+                        };
+                        (TOK_ENUM_MEMBER, mods)
+                    }
+                    DefKind::Module => (TOK_NAMESPACE, 0),
+                    DefKind::Param { mode } => (
+                        TOK_PARAMETER,
+                        if mode == ParamMode::Mut {
+                            0
+                        } else {
+                            MOD_READONLY
+                        },
+                    ),
+                    DefKind::Local { mutable } => {
+                        (TOK_VARIABLE, if mutable { 0 } else { MOD_READONLY })
+                    }
+                };
+                out.push(SemToken {
+                    start: expr.span.start,
+                    end: expr.span.end,
+                    kind,
+                    mods,
+                });
+            }
+        }
+        ExprKind::StringInterp(parts) => {
+            for part in parts {
+                if let InterpPart::Expr(inner) = part {
+                    collect_expr_tokens(inner, false, doc, file, out);
+                }
+            }
+        }
+        ExprKind::Unary { expr: inner, .. } | ExprKind::Try(inner) => {
+            collect_expr_tokens(inner, false, doc, file, out);
+        }
+        ExprKind::Binary { lhs, rhs, .. } | ExprKind::Pipe { lhs, rhs } => {
+            collect_expr_tokens(lhs, false, doc, file, out);
+            collect_expr_tokens(rhs, false, doc, file, out);
+        }
+        ExprKind::Assign { target, value, .. } => {
+            collect_expr_tokens(target, false, doc, file, out);
+            collect_expr_tokens(value, false, doc, file, out);
+        }
+        ExprKind::Call { callee, args } => {
+            collect_expr_tokens(callee, true, doc, file, out);
+            for arg in args {
+                collect_expr_tokens(arg, false, doc, file, out);
+            }
+        }
+        ExprKind::Closure { params, body } => {
+            for p in params {
+                let name_str = doc.interner.resolve(p.name);
+                if let Some(ns) = find_name_span(file, p.span, name_str) {
+                    out.push(SemToken {
+                        start: ns.start,
+                        end: ns.end,
+                        kind: TOK_PARAMETER,
+                        mods: MOD_DECLARATION | MOD_READONLY,
+                    });
+                }
+                if let Some(ty) = &p.ty {
+                    push_type_tokens(ty, doc, file, out);
+                }
+            }
+            collect_expr_tokens(body, false, doc, file, out);
+        }
+        ExprKind::FieldAccess {
+            object, field_span, ..
+        } => {
+            collect_expr_tokens(object, false, doc, file, out);
+            out.push(SemToken {
+                start: field_span.start,
+                end: field_span.end,
+                kind: if is_callee { TOK_METHOD } else { TOK_PROPERTY },
+                mods: 0,
+            });
+        }
+        ExprKind::Index { target, index } => {
+            collect_expr_tokens(target, false, doc, file, out);
+            collect_expr_tokens(index, false, doc, file, out);
+        }
+        ExprKind::TupleIndex { target, .. } => {
+            collect_expr_tokens(target, false, doc, file, out);
+        }
+        ExprKind::ArrayLit(items) | ExprKind::TupleLit(items) => {
+            for item in items {
+                collect_expr_tokens(item, false, doc, file, out);
+            }
+        }
+        ExprKind::StructLit {
+            name_span,
+            type_args,
+            fields,
+            ..
+        } => {
+            out.push(SemToken {
+                start: name_span.start,
+                end: name_span.end,
+                kind: TOK_STRUCT,
+                mods: 0,
+            });
+            for ta in type_args {
+                push_type_tokens(ta, doc, file, out);
+            }
+            for f in fields {
+                out.push(SemToken {
+                    start: f.name_span.start,
+                    end: f.name_span.end,
+                    kind: TOK_PROPERTY,
+                    mods: 0,
+                });
+                collect_expr_tokens(&f.value, false, doc, file, out);
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            collect_expr_tokens(scrutinee, false, doc, file, out);
+            for arm in arms {
+                collect_pattern_tokens(&arm.pattern, doc, file, out);
+                collect_expr_tokens(&arm.body, false, doc, file, out);
+            }
+        }
+        ExprKind::If {
+            cond,
+            then_block,
+            else_branch,
+        } => {
+            collect_expr_tokens(cond, false, doc, file, out);
+            collect_block_tokens(then_block, doc, file, out);
+            if let Some(eb) = else_branch {
+                match eb {
+                    ElseBranch::Block(b) => collect_block_tokens(b, doc, file, out),
+                    ElseBranch::If(e) => collect_expr_tokens(e, false, doc, file, out),
+                }
+            }
+        }
+        ExprKind::Block(b) => collect_block_tokens(b, doc, file, out),
+        ExprKind::Literal(_) => {}
     }
 }

@@ -718,9 +718,10 @@ impl<'a> TypeChecker<'a> {
                     {
                         let mut subst = HashMap::new();
                         self.infer_subst(raw, h, &mut subst);
-                        return self.substitute(raw, &subst);
+                        self.substitute(raw, &subst)
+                    } else {
+                        raw
                     }
-                    raw
                 } else {
                     self.types.error
                 }

@@ -654,3 +654,59 @@ main() {{
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn hinted_none_return_in_native_codegen() {
+    let dir = std::env::temp_dir().join("swan_none_return_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let swan_src = dir.join("main.swan");
+    std::fs::write(
+        &swan_src,
+        r#"
+maybe(flag: Bool) -> Option<Int> {
+    if !flag {
+        return None
+    }
+    Some(42)
+}
+
+main() {
+    match maybe(false) {
+        Some(v) => print(v),
+        None => print("none"),
+    }
+    match maybe(true) {
+        Some(v) => print(v),
+        None => print("none"),
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let mut interp_buf = Vec::new();
+    swan::driver::run_file(&swan_src, &mut interp_buf).expect("interpreter runs hinted None");
+    let interp_out = String::from_utf8(interp_buf).unwrap();
+
+    let exe_path = if cfg!(windows) {
+        dir.join("none_test.exe")
+    } else {
+        dir.join("none_test")
+    };
+    swan::codegen::compile_file_to_executable(&swan_src, &exe_path, true)
+        .expect("native compile hinted None succeeds");
+    let native_res = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    assert!(native_res.status.success());
+    let native_out = String::from_utf8(native_res.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+
+    assert_eq!(native_out, interp_out);
+    assert_eq!(native_out, "none\n42\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

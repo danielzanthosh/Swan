@@ -1,7 +1,6 @@
 target/
 editors/zed/extension.wasm
 editors/zed/grammar-src/build/
-editors/zed/grammar-src/src/
 editors/zed/grammar-src/bindings/
 **/*.rs.bk
 *.pdb

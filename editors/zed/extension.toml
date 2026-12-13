@@ -4,8 +4,14 @@ version = "0.1.0"
 schema_version = 1
 authors = ["Swan Contributors"]
 description = "Language support and LSP integration for the Swan programming language"
-repository = "https://github.com/swan-lang/swan"
+repository = "https://github.com/danielzanthosh/Swan"
+
+[grammars.swan]
+repository = "https://github.com/danielzanthosh/Swan"
+rev = "b93e3de028ddcda8eb5a34b26e34d49bc0db42df"
+path = "editors/zed/grammar-src"
 
 [language_servers.swan-lsp]
 name = "Swan Language Server"
 languages = ["Swan"]
+

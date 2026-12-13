@@ -1616,3 +1616,185 @@ main() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---------------------------------------------------------------------------
+// Regression tests for the 2026-12-13 independent evaluation findings.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rejects_implicit_return_of_reference_to_local() {
+    // CRIT-1: trailing-expression (implicit) return of &local must be E0515,
+    // exactly like the explicit `return &x` form.
+    let src = "make() -> &Int { x := 42; &x }\nmain() { print(*make()) }\n";
+    let err =
+        check_source("dangling.swan", src).expect_err("implicit return of &local must be rejected");
+    assert!(err.contains("E0515"), "expected E0515 in: {err}");
+    let err = run_to_string(src).expect_err("run must also reject &local return");
+    assert!(err.contains("E0515"), "expected E0515 in: {err}");
+
+    // Block-wrapped implicit return must be caught too.
+    let src2 = "make() -> &Int { x := 42; { &x } }\nmain() { print(*make()) }\n";
+    let err = check_source("dangling2.swan", src2)
+        .expect_err("block-wrapped implicit return of &local must be rejected");
+    assert!(err.contains("E0515"), "expected E0515 in: {err}");
+
+    // Returning a reference to a parameter remains legal.
+    let ok_src = "pass_ref(r: &Int) -> &Int { r }\nmain() { v := 7; print(*pass_ref(&v)) }\n";
+    let out = run_to_string(ok_src).expect("returning param ref should succeed");
+    assert_eq!(out, "7\n");
+}
+
+#[test]
+fn check_rejects_missing_and_missigned_main() {
+    // HIGH-2: `swan check` must enforce the same main rules as `swan run`.
+    let err = check_source("nomain.swan", "foo() -> Int { 1 }\n")
+        .expect_err("check must reject missing main");
+    assert!(err.contains("E0401"), "expected E0401 in: {err}");
+
+    let err = check_source("badmain.swan", "main(n: Int) { print(n) }\n")
+        .expect_err("check must reject wrong main signature");
+    assert!(err.contains("E0400"), "expected E0400 in: {err}");
+}
+
+#[test]
+fn interp_traps_box_use_after_free_and_double_free() {
+    // CRIT-3 (interpreter side): freed handles must trap, not silently read 0.
+    let use_after_free = r#"
+import std.mem
+main() {
+    h := mem.box_new(99)
+    mem.box_free(h)
+    print(mem.box_get(h))
+}
+"#;
+    let err = run_to_string(use_after_free).expect_err("box use-after-free must trap");
+    assert!(err.contains("box"), "expected box handle error in: {err}");
+
+    let double_free = r#"
+import std.mem
+main() {
+    h := mem.box_new(99)
+    mem.box_free(h)
+    mem.box_free(h)
+    print("survived")
+}
+"#;
+    let err = run_to_string(double_free).expect_err("box double-free must trap");
+    assert!(err.contains("box"), "expected box handle error in: {err}");
+}
+
+fn compile_and_run_native(test_name: &str, src: &str) -> std::process::Output {
+    let dir = std::env::temp_dir().join(format!("swan_regression_{test_name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let swan_path = dir.join("prog.swan");
+    std::fs::write(&swan_path, src).unwrap();
+    let exe_path = if cfg!(windows) {
+        dir.join("prog.exe")
+    } else {
+        dir.join("prog")
+    };
+    swan::codegen::compile_file_to_executable(&swan_path, &exe_path, false)
+        .expect("native compile succeeds");
+    let out = std::process::Command::new(&exe_path)
+        .output()
+        .expect("native exe executes");
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+#[test]
+fn native_traps_on_integer_overflow() {
+    // HIGH-1: native build must trap on overflow like the interpreter,
+    // not silently wrap.
+    let out = compile_and_run_native("overflow", "main() { print(9223372036854775807 + 1) }\n");
+    assert!(!out.status.success(), "native overflow must exit non-zero");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("overflow"),
+        "expected overflow in: {stderr}"
+    );
+}
+
+#[test]
+fn native_traps_on_box_double_free() {
+    // CRIT-3 (native side): double-free must be a clean trap (non-zero exit,
+    // diagnostic on stderr), not a heap-corruption abort.
+    let src = r#"
+import std.mem
+main() {
+    h := mem.box_new(99)
+    print(mem.box_get(h))
+    mem.box_free(h)
+    mem.box_free(h)
+    print("survived")
+}
+"#;
+    let out = compile_and_run_native("boxdoublefree", src);
+    assert!(
+        !out.status.success(),
+        "native double-free must exit non-zero"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("box"),
+        "expected box diagnostic in: {stderr}"
+    );
+}
+
+#[test]
+fn native_and_interp_agree_on_placeholder_printing() {
+    // MED-1: composite values print the same placeholder in both engines.
+    let src = r#"
+enum Status { Pending Done }
+struct P { x: Int }
+main() {
+    print(Ok(42))
+    print(Status.Done)
+    print(P { x: 1 })
+}
+"#;
+    let interp = run_to_string(src).expect("interp runs");
+    assert_eq!(interp, "<enum>\n<enum>\n<struct>\n");
+    let native = compile_and_run_native("placeholders", src);
+    assert!(native.status.success());
+    let native_out = String::from_utf8(native.stdout)
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert_eq!(native_out, interp);
+}
+
+#[test]
+fn native_stdout_is_byte_exact_no_crlf_translation() {
+    // MED-3 (Windows): generated C must put stdout in binary mode so
+    // embedded \n is not translated to \r\n.
+    let out = compile_and_run_native("crlf", "main() { print(\"a\\nb\"); print(\"c\") }\n");
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"a\nb\nc\n".to_vec());
+}
+
+#[test]
+fn deep_recursion_within_limit_succeeds_and_beyond_limit_errors_gracefully() {
+    // CRIT-2: the interpreter runs on a large-stack thread, so ordinary
+    // deep recursion succeeds and depth beyond the guard is a graceful
+    // Swan error, never a host stack-overflow crash.
+    // NOTE: in debug builds the tree-walking interpreter is roughly
+    // quadratic in call depth (frame lookups/drops), so use a depth that
+    // stays fast there; release builds handle much deeper recursion.
+    let ok_depth = if cfg!(debug_assertions) { 2000 } else { 5000 };
+    let ok_src = format!(
+        "count(n: Int) -> Int {{ if n == 0 {{ 0 }} else {{ count(n - 1) }} }}\nmain() {{ print(count({ok_depth})) }}\n"
+    );
+    let out = run_to_string(&ok_src).expect("deep recursion within limit should succeed");
+    assert_eq!(out, "0\n");
+
+    #[cfg(not(debug_assertions))]
+    {
+        let deep_src = "count(n: Int) -> Int { if n == 0 { 0 } else { count(n - 1) } }\nmain() { print(count(100000)) }\n";
+        let err = run_to_string(deep_src).expect_err("depth beyond guard must error gracefully");
+        assert!(
+            err.contains("maximum recursion depth"),
+            "expected recursion-depth error in: {err}"
+        );
+    }
+}

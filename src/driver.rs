@@ -5,14 +5,30 @@ use std::path::{Path, PathBuf};
 
 use crate::ast::{Item, Program};
 use crate::diagnostics::{Diagnostic, DiagnosticBag};
-use crate::interp::{interpret_function, interpret_main};
+use crate::interp::{RuntimeError, interpret_function, interpret_main};
 use crate::lexer::lex;
 use crate::mir::lower_program;
 use crate::ownership::check_ownership;
 use crate::parser::parse_with_id_start;
-use crate::resolve::resolve_program;
-use crate::source::{SourceMap, Span, StringInterner};
-use crate::typecheck::{Type, typecheck_program};
+use crate::resolve::{ResolutionMap, resolve_program};
+use crate::source::{FileId, SourceMap, Span, StringInterner, Symbol};
+use crate::typecheck::{Type, TypeCheckResult, typecheck_program};
+
+/// Stack size for the thread running the tree-walking interpreter.
+/// Each Swan call consumes several KB of host stack (recursive eval),
+/// so on a default 1-2 MiB main/test thread stack the host would
+/// overflow — crashing the whole process — long before the call-depth
+/// guard can fire. 256 MiB (lazily committed by the OS) keeps the
+/// guard reachable: exceeding it is a graceful R0001 error.
+const INTERP_STACK_SIZE: usize = 256 << 20;
+
+/// Lets the scoped interpreter thread borrow the caller's writer.
+/// Safe here because the scoped thread is joined before the caller
+/// regains access, and the interpreter joins its own internal
+/// threads before returning.
+struct SendMutPtr<'a>(*mut (dyn Write + 'a));
+unsafe impl Send for SendMutPtr<'_> {}
+unsafe impl Sync for SendMutPtr<'_> {}
 
 pub fn check_source(file_name: &str, source: &str) -> Result<(), String> {
     check_with_base(file_name, source, None)
@@ -145,6 +161,8 @@ fn check_with_base(file_name: &str, source: &str, base_dir: Option<&Path>) -> Re
         let mir = lower_program(&program, &resolution);
         check_ownership(&mir, &resolution, &tc, &interner, &mut diags);
     }
+    let main_sym = interner.intern("main");
+    check_main_signature(&resolution, &tc, main_sym, fid, &mut diags);
 
     if diags.has_errors() {
         Err(diags.render_all(&sources))
@@ -153,11 +171,41 @@ fn check_with_base(file_name: &str, source: &str, base_dir: Option<&Path>) -> Re
     }
 }
 
-fn run_with_base(
+/// Enforce the `main() -> Unit` entry-point contract (E0400/E0401).
+/// Shared by `check` and `run` so both entry points agree on validity.
+fn check_main_signature(
+    resolution: &ResolutionMap,
+    tc: &TypeCheckResult,
+    main_sym: Symbol,
+    fid: FileId,
+    diags: &mut DiagnosticBag,
+) {
+    if let Some(&main_def) = resolution.functions_by_name.get(&main_sym) {
+        if let Some(&main_ty_id) = tc.def_types.get(&main_def)
+            && let Type::Function { params, ret } = tc.types.get(main_ty_id)
+            && (!params.is_empty() || *ret != tc.types.unit)
+        {
+            let span = resolution.def(main_def).span;
+            diags.push(Diagnostic::error(
+                "E0400",
+                "`main` function must have signature `main()` returning `Unit`",
+                span,
+            ));
+        }
+    } else if !diags.has_errors() {
+        diags.push(Diagnostic::error(
+            "E0401",
+            "`main` function not found",
+            Span::new(fid, 0, 0),
+        ));
+    }
+}
+
+fn run_with_base<'w>(
     file_name: &str,
     source: &str,
     base_dir: Option<&Path>,
-    output: &mut dyn Write,
+    output: &'w mut dyn Write,
 ) -> Result<(), String> {
     let mut sources = SourceMap::new();
     let fid = sources.add_file(file_name, source);
@@ -189,31 +237,36 @@ fn run_with_base(
     }
 
     let main_sym = interner.intern("main");
-    if let Some(&main_def) = resolution.functions_by_name.get(&main_sym) {
-        if let Some(&main_ty_id) = tc.def_types.get(&main_def)
-            && let Type::Function { params, ret } = tc.types.get(main_ty_id)
-            && (!params.is_empty() || *ret != tc.types.unit)
-        {
-            let span = resolution.def(main_def).span;
-            diags.push(Diagnostic::error(
-                "E0400",
-                "`main` function must have signature `main()` returning `Unit`",
-                span,
-            ));
-        }
-    } else if !diags.has_errors() {
-        diags.push(Diagnostic::error(
-            "E0401",
-            "`main` function not found",
-            Span::new(fid, 0, 0),
-        ));
-    }
+    check_main_signature(&resolution, &tc, main_sym, fid, &mut diags);
 
     if diags.has_errors() {
         return Err(diags.render_all(&sources));
     }
 
-    interpret_main(&program, &resolution, &interner, main_sym, output)
+    let output_ptr = SendMutPtr(output as *mut (dyn Write + 'w));
+    let output_ref = &output_ptr;
+    let interp_result = std::thread::scope(|scope| {
+        let spawned = std::thread::Builder::new()
+            .stack_size(INTERP_STACK_SIZE)
+            .spawn_scoped(scope, || unsafe {
+                let out: &mut dyn Write = &mut *output_ref.0;
+                interpret_main(&program, &resolution, &interner, main_sym, out).map(|_| ())
+            });
+        match spawned {
+            Ok(handle) => match handle.join() {
+                Ok(result) => result,
+                Err(_) => Err(RuntimeError {
+                    message: "interpreter panicked".into(),
+                    span: Span::new(fid, 0, 0),
+                }),
+            },
+            Err(e) => Err(RuntimeError {
+                message: format!("failed to start interpreter thread: {e}"),
+                span: Span::new(fid, 0, 0),
+            }),
+        }
+    });
+    interp_result
         .map_err(|err| Diagnostic::error("R0001", err.message, err.span).render(&sources))?;
 
     Ok(())
@@ -224,6 +277,22 @@ pub type TestRunResults = Vec<(String, Result<(), String>)>;
 /// Runs every `test_*()` function in `path`, returning `(test_name, Result<(), err_msg>)`.
 /// Returns `Err` if the file cannot be read, fails static checks, or contains invalid `test_*` signatures.
 pub fn run_test_file(path: &Path) -> Result<TestRunResults, String> {
+    let owned = path.to_path_buf();
+    std::thread::scope(|scope| {
+        let spawned = std::thread::Builder::new()
+            .stack_size(INTERP_STACK_SIZE)
+            .spawn_scoped(scope, move || run_test_file_inner(&owned));
+        match spawned {
+            Ok(handle) => match handle.join() {
+                Ok(result) => result,
+                Err(_) => Err("test runner panicked\n".to_string()),
+            },
+            Err(e) => Err(format!("failed to start test runner thread: {e}\n")),
+        }
+    })
+}
+
+fn run_test_file_inner(path: &Path) -> Result<TestRunResults, String> {
     let source = fs::read_to_string(path)
         .map_err(|e| format!("error: failed to read `{}`: {}\n", path.display(), e))?;
     let file_name = path.display().to_string();

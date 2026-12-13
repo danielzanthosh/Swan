@@ -107,6 +107,7 @@ fn lower_fn(func: &FnDecl, resolution: &ResolutionMap) -> MirBody {
         blocks: Vec::new(),
         resolution,
         loop_stack: Vec::new(),
+        in_return: false,
     };
     let entry = builder.new_block();
     let mut cur = entry;
@@ -122,7 +123,9 @@ fn lower_fn(func: &FnDecl, resolution: &ResolutionMap) -> MirBody {
             );
         }
     }
+    builder.in_return = true;
     cur = builder.lower_block(&func.body, cur, true);
+    builder.in_return = false;
     builder.set_terminator(cur, Terminator::Return);
     MirBody {
         fn_def,
@@ -134,6 +137,11 @@ struct MirBuilder<'a> {
     blocks: Vec<BasicBlock>,
     resolution: &'a ResolutionMap,
     loop_stack: Vec<LoopTargets>,
+    /// True only while lowering an expression whose value is the enclosing
+    /// function's return value (function tail or explicit `return`).
+    /// Used to emit `ReturnRef` for implicit returns of references, which
+    /// the ownership checker validates (E0515).
+    in_return: bool,
 }
 
 impl<'a> MirBuilder<'a> {
@@ -154,12 +162,56 @@ impl<'a> MirBuilder<'a> {
         self.blocks[bb.0].terminator = term;
     }
 
+    /// Emit a `ReturnRef` marker when `expr` directly produces a reference:
+    /// `&x`/`&mut x` (direct) or a variable holding a reference (indirect).
+    /// The ownership checker resolves these to E0515 when the ultimate
+    /// target is a local of the returning function.
+    fn emit_return_ref(&mut self, bb: BasicBlockId, expr: &Expr) {
+        match &expr.kind {
+            ExprKind::Unary {
+                op: UnaryOp::Ref | UnaryOp::RefMut,
+                expr: inner,
+            } => {
+                if let ExprKind::Var(_) = inner.kind
+                    && let Some(&def_id) = self.resolution.node_to_def.get(&inner.id)
+                {
+                    self.push_stmt(
+                        bb,
+                        MirStmt::ReturnRef {
+                            def_id,
+                            is_direct: true,
+                            span: expr.span,
+                        },
+                    );
+                }
+            }
+            ExprKind::Var(_) => {
+                if let Some(&def_id) = self.resolution.node_to_def.get(&expr.id) {
+                    self.push_stmt(
+                        bb,
+                        MirStmt::ReturnRef {
+                            def_id,
+                            is_direct: false,
+                            span: expr.span,
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn lower_block(
         &mut self,
         block: &Block,
         mut bb: BasicBlockId,
         move_tail: bool,
     ) -> BasicBlockId {
+        // `in_return` applies only to this block's tail expression, not to
+        // nested statements (e.g. a let-binding of `&local` inside the body
+        // is not a return). Save it, reset for statements, restore for tail.
+        let ret = self.in_return;
+        self.in_return = false;
         let mut scope_locals: Vec<(DefId, Span)> = Vec::new();
         for stmt in &block.stmts {
             match stmt {
@@ -180,7 +232,12 @@ impl<'a> MirBuilder<'a> {
             bb = self.lower_stmt(stmt, bb);
         }
         if let Some(tail) = &block.tail {
+            self.in_return = ret;
             bb = self.lower_expr(tail, bb, move_tail);
+            self.in_return = false;
+            if ret {
+                self.emit_return_ref(bb, tail);
+            }
         }
         for (def_id, span) in scope_locals.into_iter().rev() {
             self.push_stmt(bb, MirStmt::Drop { def_id, span });
@@ -243,39 +300,11 @@ impl<'a> MirBuilder<'a> {
             Stmt::TupleDecl { init, .. } => self.lower_expr(init, bb, true),
             Stmt::Return { value, .. } => {
                 if let Some(e) = value {
+                    let saved = self.in_return;
+                    self.in_return = true;
                     bb = self.lower_expr(e, bb, true);
-                    match &e.kind {
-                        ExprKind::Unary {
-                            op: UnaryOp::Ref | UnaryOp::RefMut,
-                            expr: inner,
-                        } => {
-                            if let ExprKind::Var(_) = inner.kind
-                                && let Some(&def_id) = self.resolution.node_to_def.get(&inner.id)
-                            {
-                                self.push_stmt(
-                                    bb,
-                                    MirStmt::ReturnRef {
-                                        def_id,
-                                        is_direct: true,
-                                        span: e.span,
-                                    },
-                                );
-                            }
-                        }
-                        ExprKind::Var(_) => {
-                            if let Some(&def_id) = self.resolution.node_to_def.get(&e.id) {
-                                self.push_stmt(
-                                    bb,
-                                    MirStmt::ReturnRef {
-                                        def_id,
-                                        is_direct: false,
-                                        span: e.span,
-                                    },
-                                );
-                            }
-                        }
-                        _ => {}
-                    }
+                    self.in_return = saved;
+                    self.emit_return_ref(bb, e);
                 }
                 self.set_terminator(bb, Terminator::Return);
                 self.new_block()
@@ -644,6 +673,9 @@ impl<'a> MirBuilder<'a> {
                     let arm_bb = self.new_block();
                     // Connect via branch/goto in a chain or directly from bb
                     let arm_end = self.lower_expr(&arm.body, arm_bb, is_move);
+                    if self.in_return {
+                        self.emit_return_ref(arm_end, &arm.body);
+                    }
                     self.set_terminator(arm_end, Terminator::Goto(join_bb));
                 }
                 self.set_terminator(bb, Terminator::Goto(join_bb));

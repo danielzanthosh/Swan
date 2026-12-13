@@ -474,6 +474,97 @@ impl<'a> CGen<'a> {
         );
     }
 
+    /// Emit C code printing a value without a trailing newline, mirroring
+    /// the interpreter's `Display` for `Value`: arrays/tuples print their
+    /// elements recursively, other composites print the same placeholders
+    /// the interpreter uses (`<enum>`, `<struct>`, ...).
+    fn emit_composite_print(&mut self, out: &mut String, ind: &str, val: &str, ty: TypeId) {
+        match self.effective_type(ty) {
+            Type::Int => {
+                let _ = writeln!(out, "{}printf(\"%\" PRId64, {});", ind, val);
+            }
+            Type::Float => {
+                let _ = writeln!(out, "{}printf(\"%g\", {});", ind, val);
+            }
+            Type::Bool => {
+                let _ = writeln!(
+                    out,
+                    "{}printf(\"%s\", ({}) ? \"true\" : \"false\");",
+                    ind, val
+                );
+            }
+            Type::Char => {
+                let _ = writeln!(out, "{}printf(\"%c\", (int)({}));", ind, val);
+            }
+            Type::String => {
+                let _ = writeln!(out, "{}printf(\"%s\", {});", ind, val);
+            }
+            Type::Unit => {
+                let _ = writeln!(out, "{}printf(\"()\");", ind);
+            }
+            Type::Enum(_) => {
+                let _ = writeln!(out, "{}printf(\"<enum>\");", ind);
+            }
+            Type::Struct(_) => {
+                let _ = writeln!(out, "{}printf(\"<struct>\");", ind);
+            }
+            Type::Applied { base, .. } => {
+                let ph = if self.tc.struct_fields.contains_key(&base) {
+                    "<struct>"
+                } else {
+                    "<enum>"
+                };
+                let _ = writeln!(out, "{}printf(\"{}\");", ind, ph);
+            }
+            Type::Function { .. } => {
+                let _ = writeln!(out, "{}printf(\"<function>\");", ind);
+            }
+            Type::Ref { .. } => {
+                let _ = writeln!(out, "{}printf(\"<ref>\");", ind);
+            }
+            Type::Future(_) => {
+                let _ = writeln!(out, "{}printf(\"<future>\");", ind);
+            }
+            Type::Range => {
+                let _ = writeln!(
+                    out,
+                    "{}printf(\"%\" PRId64 \"..%s\" PRId64, ({v}).start, ({v}).inclusive ? \"=\" : \"\", ({v}).end);",
+                    ind,
+                    v = val
+                );
+            }
+            Type::Array(elem) => {
+                let etmp = self.next_tmp();
+                let ecty = self.c_type(elem);
+                let _ = writeln!(out, "{}printf(\"[\");", ind);
+                let _ = writeln!(
+                    out,
+                    "{}{{ for (int64_t _i = 0; _i < ({v}).len; _i++) {{ if (_i) printf(\", \");",
+                    ind,
+                    v = val
+                );
+                let _ = writeln!(out, "{}{} {} = ({v}).data[_i];", ind, ecty, etmp, v = val);
+                self.emit_composite_print(out, &format!("{ind}    "), &etmp, elem);
+                let _ = writeln!(out, "{}}} }}", ind);
+                let _ = writeln!(out, "{}printf(\"]\");", ind);
+            }
+            Type::Tuple(elems) => {
+                let _ = writeln!(out, "{}printf(\"(\");", ind);
+                for (idx, e) in elems.iter().enumerate() {
+                    if idx > 0 {
+                        let _ = writeln!(out, "{}printf(\", \");", ind);
+                    }
+                    let fval = format!("{}.f{}", val, idx);
+                    self.emit_composite_print(out, ind, &fval, *e);
+                }
+                let _ = writeln!(out, "{}printf(\")\");", ind);
+            }
+            _ => {
+                let _ = writeln!(out, "{}printf(\"<value>\");", ind);
+            }
+        }
+    }
+
     fn ensure_tuple_def(&mut self, cname: &str, elems: &[TypeId]) {
         if !self.emitted_types.insert(cname.to_owned()) {
             return;
@@ -629,6 +720,7 @@ impl<'a> CGen<'a> {
              #include <windows.h>\n\
              #include <direct.h>\n\
              #include <io.h>\n\
+             #include <fcntl.h>\n\
              #else\n\
              #include <time.h>\n\
              #include <unistd.h>\n\
@@ -704,16 +796,19 @@ impl<'a> CGen<'a> {
              #endif\n\
                  int64_t res = t->result; free(t); return res;\n\
              }\n\
-             static inline int64_t swan_box_new(int64_t v) { int64_t* p = (int64_t*)malloc(sizeof(int64_t)); *p = v; return (int64_t)(intptr_t)p; }\n\
-             static inline int64_t swan_box_get(int64_t h) { return *(int64_t*)(intptr_t)h; }\n\
-             static inline void swan_box_set(int64_t h, int64_t v) { *(int64_t*)(intptr_t)h = v; }\n\
-             static inline void swan_box_free(int64_t h) { free((void*)(intptr_t)h); }\n\
-             typedef struct { int64_t count; int64_t val; } swan_rc_t;\n\
-             static inline int64_t swan_rc_new(int64_t v) { swan_rc_t* r = (swan_rc_t*)malloc(sizeof(swan_rc_t)); r->count = 1; r->val = v; return (int64_t)(intptr_t)r; }\n\
-             static inline int64_t swan_rc_clone(int64_t h) { ((swan_rc_t*)(intptr_t)h)->count++; return h; }\n\
-             static inline int64_t swan_rc_get(int64_t h) { return ((swan_rc_t*)(intptr_t)h)->val; }\n\
-             static inline int64_t swan_rc_count(int64_t h) { return ((swan_rc_t*)(intptr_t)h)->count; }\n\
-             static inline void swan_rc_drop(int64_t h) { swan_rc_t* r = (swan_rc_t*)(intptr_t)h; if (--r->count <= 0) free(r); }\n\
+             typedef struct { int64_t magic; int64_t val; } swan_box_t;\n\
+             static inline swan_box_t* swan_box_check(int64_t h) { swan_box_t* b = (swan_box_t*)(intptr_t)h; if (!b || b->magic != (int64_t)0x5357414E424F5801LL) { fflush(stdout); fprintf(stderr, \"runtime error: invalid box handle (use-after-free, double-free, or forged handle)\\n\"); exit(1); } return b; }\n\
+             static inline int64_t swan_box_new(int64_t v) { swan_box_t* p = (swan_box_t*)malloc(sizeof(swan_box_t)); p->magic = (int64_t)0x5357414E424F5801LL; p->val = v; return (int64_t)(intptr_t)p; }\n\
+             static inline int64_t swan_box_get(int64_t h) { return swan_box_check(h)->val; }\n\
+             static inline void swan_box_set(int64_t h, int64_t v) { swan_box_check(h)->val = v; }\n\
+             static inline void swan_box_free(int64_t h) { swan_box_t* b = swan_box_check(h); b->magic = (int64_t)0x5357414E424F58DELL; b->val = 0; free(b); }\n\
+             typedef struct { int64_t magic; int64_t count; int64_t val; } swan_rc_t;\n\
+             static inline swan_rc_t* swan_rc_check(int64_t h) { swan_rc_t* r = (swan_rc_t*)(intptr_t)h; if (!r || r->magic != (int64_t)0x5357414E52430101LL) { fflush(stdout); fprintf(stderr, \"runtime error: invalid rc handle (use-after-drop, double-drop, or forged handle)\\n\"); exit(1); } return r; }\n\
+             static inline int64_t swan_rc_new(int64_t v) { swan_rc_t* r = (swan_rc_t*)malloc(sizeof(swan_rc_t)); r->magic = (int64_t)0x5357414E52430101LL; r->count = 1; r->val = v; return (int64_t)(intptr_t)r; }\n\
+             static inline int64_t swan_rc_clone(int64_t h) { swan_rc_check(h)->count++; return h; }\n\
+             static inline int64_t swan_rc_get(int64_t h) { return swan_rc_check(h)->val; }\n\
+             static inline int64_t swan_rc_count(int64_t h) { return swan_rc_check(h)->count; }\n\
+             static inline void swan_rc_drop(int64_t h) { swan_rc_t* r = swan_rc_check(h); if (--r->count <= 0) { r->magic = (int64_t)0x5357414E524301DELL; free(r); } }\n\
              typedef struct {\n\
                  int64_t val;\n\
              #ifdef _WIN32\n\
@@ -915,12 +1010,35 @@ impl<'a> CGen<'a> {
              static const swan_unit_t SWAN_UNIT = {0};\n\
              typedef struct { int64_t start; int64_t end; bool inclusive; } swan_range_t;\n\n\
              static inline int64_t swan_div_i64(int64_t a, int64_t b) {\n\
-                 if (b == 0) { fprintf(stderr, \"runtime error: division by zero\\n\"); exit(1); }\n\
+                 if (b == 0) { fflush(stdout); fprintf(stderr, \"runtime error: division by zero\\n\"); exit(1); }\n\
+                 if (a == INT64_MIN && b == -1) { fflush(stdout); fprintf(stderr, \"runtime error: integer overflow in division\\n\"); exit(1); }\n\
                  return a / b;\n\
              }\n\
              static inline int64_t swan_rem_i64(int64_t a, int64_t b) {\n\
-                 if (b == 0) { fprintf(stderr, \"runtime error: remainder by zero\\n\"); exit(1); }\n\
+                 if (b == 0) { fflush(stdout); fprintf(stderr, \"runtime error: remainder by zero\\n\"); exit(1); }\n\
+                 if (a == INT64_MIN && b == -1) { fflush(stdout); fprintf(stderr, \"runtime error: integer overflow in remainder\\n\"); exit(1); }\n\
                  return a % b;\n\
+             }\n\
+             static inline int64_t swan_add_i64(int64_t a, int64_t b) {\n\
+                 if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) { fflush(stdout); fprintf(stderr, \"runtime error: integer overflow in addition\\n\"); exit(1); }\n\
+                 return a + b;\n\
+             }\n\
+             static inline int64_t swan_sub_i64(int64_t a, int64_t b) {\n\
+                 if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) { fflush(stdout); fprintf(stderr, \"runtime error: integer overflow in subtraction\\n\"); exit(1); }\n\
+                 return a - b;\n\
+             }\n\
+             static inline int64_t swan_mul_i64(int64_t a, int64_t b) {\n\
+             #ifdef __SIZEOF_INT128__\n\
+                 __int128 r = (__int128)a * (__int128)b;\n\
+                 if (r > (__int128)INT64_MAX || r < (__int128)INT64_MIN) { fflush(stdout); fprintf(stderr, \"runtime error: integer overflow in multiplication\\n\"); exit(1); }\n\
+                 return (int64_t)r;\n\
+             #else\n\
+                 { int64_t r = a * b; if (a != 0 && r / a != b) { fflush(stdout); fprintf(stderr, \"runtime error: integer overflow in multiplication\\n\"); exit(1); } return r; }\n\
+             #endif\n\
+             }\n\
+             static inline int64_t swan_neg_i64(int64_t a) {\n\
+                 if (a == INT64_MIN) { fflush(stdout); fprintf(stderr, \"runtime error: integer overflow on negation\\n\"); exit(1); }\n\
+                 return -a;\n\
              }\n\
              static inline const char* swan_fmt_int(int64_t v) {\n\
                  char* b = (char*)malloc(32); snprintf(b, 32, \"%\" PRId64, v); return b;\n\
@@ -958,7 +1076,7 @@ impl<'a> CGen<'a> {
                  memcpy(r, a, la); memcpy(r + la, b, lb); r[la + lb] = '\\0';\n\
                  return r;\n\
              }\n\
-             static inline int64_t swan_std_math_abs(int64_t x) { return x < 0 ? -x : x; }\n\
+             static inline int64_t swan_std_math_abs(int64_t x) { if (x == INT64_MIN) { fflush(stdout); fprintf(stderr, \"runtime error: integer overflow in std.math.abs\\n\"); exit(1); } return x < 0 ? -x : x; }\n\
              static inline int64_t swan_std_math_min(int64_t a, int64_t b) { return a < b ? a : b; }\n\
              static inline int64_t swan_std_math_max(int64_t a, int64_t b) { return a > b ? a : b; }\n\
              static inline int64_t swan_std_math_clamp(int64_t x, int64_t lo, int64_t hi) { return x < lo ? lo : (x > hi ? hi : x); }\n\
@@ -1126,7 +1244,7 @@ impl<'a> CGen<'a> {
         if let Some(&main_def) = self.resolution.functions_by_name.get(&self.main_sym) {
             let _ = writeln!(
                 self.out,
-                "\nint main(int argc, char** argv) {{\n    swan_argc = argc;\n    swan_argv = argv;\n    {}();\n    return 0;\n}}",
+                "\nint main(int argc, char** argv) {{\n    swan_argc = argc;\n    swan_argv = argv;\n#ifdef _WIN32\n    _setmode(_fileno(stdout), _O_BINARY);\n    _setmode(_fileno(stdin), _O_BINARY);\n#endif\n    {}();\n    return 0;\n}}",
                 self.fn_c_name(main_def)
             );
         }
@@ -1543,7 +1661,24 @@ impl<'a> CGen<'a> {
                                 Type::Char => format!("swan_fmt_char({})", val),
                                 Type::String => val,
                                 Type::Unit => "\"()\"".to_owned(),
-                                _ => "\"<value>\"".to_owned(),
+                                _ => {
+                                    let ph = match self.effective_type(ety) {
+                                        Type::Enum(_) => "<enum>",
+                                        Type::Struct(_) => "<struct>",
+                                        Type::Applied { base, .. } => {
+                                            if self.tc.struct_fields.contains_key(&base) {
+                                                "<struct>"
+                                            } else {
+                                                "<enum>"
+                                            }
+                                        }
+                                        Type::Function { .. } => "<function>",
+                                        Type::Ref { .. } => "<ref>",
+                                        Type::Future(_) => "<future>",
+                                        _ => "<value>",
+                                    };
+                                    format!("\"{}\"", ph)
+                                }
                             }
                         }
                     };
@@ -1568,7 +1703,11 @@ impl<'a> CGen<'a> {
                 }
                 UnaryOp::Neg => {
                     let v = self.emit_expr(inner, out, depth)?;
-                    Ok(format!("(-({}))", v))
+                    if self.tc.node_types[&inner.id] == self.tc.types.int {
+                        Ok(format!("swan_neg_i64({})", v))
+                    } else {
+                        Ok(format!("(-({}))", v))
+                    }
                 }
                 UnaryOp::Not => {
                     let v = self.emit_expr(inner, out, depth)?;
@@ -1592,6 +1731,15 @@ impl<'a> CGen<'a> {
                         Ok(format!("swan_div_i64({}, {})", l, r))
                     }
                     BinaryOp::Rem => Ok(format!("swan_rem_i64({}, {})", l, r)),
+                    BinaryOp::Add if lty == self.tc.types.int => {
+                        Ok(format!("swan_add_i64({}, {})", l, r))
+                    }
+                    BinaryOp::Sub if lty == self.tc.types.int => {
+                        Ok(format!("swan_sub_i64({}, {})", l, r))
+                    }
+                    BinaryOp::Mul if lty == self.tc.types.int => {
+                        Ok(format!("swan_mul_i64({}, {})", l, r))
+                    }
                     BinaryOp::Add if lty == self.tc.types.string => {
                         Ok(format!("swan_str_cat({}, {})", l, r))
                     }
@@ -1632,16 +1780,32 @@ impl<'a> CGen<'a> {
                         "{}if (({}) < 0 || ({}) >= ({}).len) {{ fprintf(stderr, \"panic: index out of bounds\\n\"); exit(1); }}",
                         ind, idx_v, idx_v, arr_lval
                     );
-                    let op_str = assign_op_str(*op);
-                    let _ = writeln!(
-                        out,
-                        "{}({}).data[{}] {} {};",
-                        ind, arr_lval, idx_v, op_str, val
-                    );
+                    if let Some(helper) = checked_assign_fn(*op)
+                        && self.tc.node_types[&target.id] == self.tc.types.int
+                    {
+                        let _ = writeln!(
+                            out,
+                            "{}({}).data[{}] = {}(({}).data[{}], {});",
+                            ind, arr_lval, idx_v, helper, arr_lval, idx_v, val
+                        );
+                    } else {
+                        let op_str = assign_op_str(*op);
+                        let _ = writeln!(
+                            out,
+                            "{}({}).data[{}] {} {};",
+                            ind, arr_lval, idx_v, op_str, val
+                        );
+                    }
                 } else {
                     let lhs = self.emit_lvalue(target, out, depth)?;
-                    let op_str = assign_op_str(*op);
-                    let _ = writeln!(out, "{}{} {} {};", ind, lhs, op_str, val);
+                    if let Some(helper) = checked_assign_fn(*op)
+                        && self.tc.node_types[&target.id] == self.tc.types.int
+                    {
+                        let _ = writeln!(out, "{}{} = {}({}, {});", ind, lhs, helper, lhs, val);
+                    } else {
+                        let op_str = assign_op_str(*op);
+                        let _ = writeln!(out, "{}{} {} {};", ind, lhs, op_str, val);
+                    }
                 }
                 Ok("SWAN_UNIT".to_owned())
             }
@@ -2217,7 +2381,8 @@ impl<'a> CGen<'a> {
                             let _ = writeln!(out, "{}printf(\"%s\\n\", {});", ind, av);
                         }
                         _ => {
-                            let _ = writeln!(out, "{}printf(\"<value>\\n\");", ind);
+                            self.emit_composite_print(out, &ind, &av, aty);
+                            let _ = writeln!(out, "{}printf(\"\\n\");", ind);
                         }
                     }
                     return Ok("SWAN_UNIT".to_owned());
@@ -3850,6 +4015,19 @@ fn assign_op_str(op: AssignOp) -> &'static str {
         AssignOp::MulAssign => "*=",
         AssignOp::DivAssign => "/=",
         AssignOp::RemAssign => "%=",
+    }
+}
+
+/// Checked-arithmetic helper for compound assignment on `Int` targets,
+/// mirroring interpreter overflow trapping. `None` for plain `=`.
+fn checked_assign_fn(op: AssignOp) -> Option<&'static str> {
+    match op {
+        AssignOp::Assign => None,
+        AssignOp::AddAssign => Some("swan_add_i64"),
+        AssignOp::SubAssign => Some("swan_sub_i64"),
+        AssignOp::MulAssign => Some("swan_mul_i64"),
+        AssignOp::DivAssign => Some("swan_div_i64"),
+        AssignOp::RemAssign => Some("swan_rem_i64"),
     }
 }
 

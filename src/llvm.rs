@@ -54,7 +54,117 @@ pub fn compile_file_to_llvm_ir(entry_path: &Path) -> Result<String, String> {
         return Err(diags.render_all(&sources));
     }
 
+    // The LLVM emitter deliberately implements only a subset of the
+    // language. Reject anything outside that subset with a clear error
+    // instead of silently emitting wrong IR (missing calls became `0`).
+    if let Some(construct) = find_unsupported_construct(&program) {
+        return Err(format!(
+            "error: LLVM IR emission is currently limited to simple programs \
+             (plain functions, literals, arithmetic, if/while/loop, assignments, \
+             print, and calls to user functions); unsupported construct: {construct}\n"
+        ));
+    }
+
     Ok(emit_llvm_ir(&program, &resolution, &tc, &interner))
+}
+
+fn find_unsupported_construct(program: &Program) -> Option<&'static str> {
+    for item in &program.items {
+        match item {
+            Item::Function(f) => {
+                if !f.generic_params.is_empty() {
+                    return Some("generic functions");
+                }
+                if let Some(what) = find_unsupported_block(&f.body) {
+                    return Some(what);
+                }
+            }
+            Item::Struct(_) => return Some("structs"),
+            Item::Enum(_) => return Some("enums"),
+            Item::Trait(_) => return Some("traits"),
+            Item::Impl(_) => return Some("methods (impl blocks)"),
+            Item::Import(_) => return Some("imports"),
+        }
+    }
+    None
+}
+
+fn find_unsupported_block(block: &Block) -> Option<&'static str> {
+    for stmt in &block.stmts {
+        if let Some(what) = find_unsupported_stmt(stmt) {
+            return Some(what);
+        }
+    }
+    match &block.tail {
+        Some(tail) => find_unsupported_expr(tail),
+        None => None,
+    }
+}
+
+fn find_unsupported_stmt(stmt: &Stmt) -> Option<&'static str> {
+    match stmt {
+        Stmt::VarDecl { init, .. } | Stmt::TupleDecl { init, .. } => find_unsupported_expr(init),
+        Stmt::Return { value, .. } => match value {
+            Some(e) => find_unsupported_expr(e),
+            None => None,
+        },
+        Stmt::While { cond, body, .. } => {
+            find_unsupported_expr(cond).or_else(|| find_unsupported_block(body))
+        }
+        Stmt::Loop { body, .. } => find_unsupported_block(body),
+        Stmt::For { .. } => Some("for loops"),
+        Stmt::Expr { expr, .. } => find_unsupported_expr(expr),
+        Stmt::Break { .. } | Stmt::Continue { .. } => None,
+    }
+}
+
+fn find_unsupported_expr(expr: &Expr) -> Option<&'static str> {
+    match &expr.kind {
+        ExprKind::Literal(_) | ExprKind::Var(_) => None,
+        ExprKind::StringInterp(_) => Some("string interpolation"),
+        ExprKind::Unary { op, expr: inner } => match op {
+            UnaryOp::Neg | UnaryOp::Not => find_unsupported_expr(inner),
+            UnaryOp::Ref | UnaryOp::RefMut | UnaryOp::Deref => Some("references and dereference"),
+        },
+        ExprKind::Cast { .. } => Some("casts"),
+        ExprKind::Try(_) => Some("the `?` operator"),
+        ExprKind::Binary { op, lhs, rhs } => match op {
+            BinaryOp::Range | BinaryOp::RangeInclusive => Some("ranges"),
+            _ => find_unsupported_expr(lhs).or_else(|| find_unsupported_expr(rhs)),
+        },
+        ExprKind::Assign { target, value, .. } => {
+            find_unsupported_expr(target).or_else(|| find_unsupported_expr(value))
+        }
+        ExprKind::Call { callee, args } => {
+            find_unsupported_expr(callee).or_else(|| args.iter().find_map(find_unsupported_expr))
+        }
+        ExprKind::Pipe { .. } => Some("pipelines"),
+        ExprKind::Closure { .. } => Some("closures"),
+        ExprKind::FieldAccess { .. } => Some("field and method access"),
+        ExprKind::Index { .. } => Some("indexing"),
+        ExprKind::TupleIndex { .. } => Some("tuple indexing"),
+        ExprKind::ArrayLit(_) => Some("array literals"),
+        ExprKind::TupleLit(_) => Some("tuple literals"),
+        ExprKind::MapLit(_) => Some("map literals"),
+        ExprKind::SetLit(_) => Some("set literals"),
+        ExprKind::StructLit { .. } => Some("struct literals"),
+        ExprKind::Match { .. } => Some("match expressions"),
+        ExprKind::If {
+            cond,
+            then_block,
+            else_branch,
+        } => find_unsupported_expr(cond)
+            .or_else(|| find_unsupported_block(then_block))
+            .or_else(|| match else_branch {
+                Some(ElseBranch::Block(b)) => find_unsupported_block(b),
+                Some(ElseBranch::If(e)) => find_unsupported_expr(e),
+                None => None,
+            }),
+        ExprKind::IfLet { .. } => Some("if let"),
+        ExprKind::Block(_) | ExprKind::Unsafe(_) => Some("nested blocks"),
+        ExprKind::Async(_) => Some("async blocks"),
+        ExprKind::Await(_) => Some("await"),
+    }
 }
 
 pub fn emit_llvm_ir(

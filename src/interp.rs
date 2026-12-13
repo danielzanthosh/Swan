@@ -9,7 +9,11 @@ use crate::resolve::{DefId, DefKind, ResolutionMap};
 use crate::source::{Span, StringInterner, Symbol};
 use crate::stdlib::StdFnSig;
 
-const MAX_CALL_DEPTH: usize = 1024;
+/// Maximum Swan call depth. The interpreter normally runs on a
+/// large-stack thread (see `driver::INTERP_STACK_SIZE`), which makes
+/// this guard reachable well before any host stack overflow:
+/// exceeding it is a graceful runtime error, never a process crash.
+const MAX_CALL_DEPTH: usize = 8192;
 
 #[derive(Clone, Debug)]
 pub enum Value {
@@ -417,6 +421,22 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
         Ok(res)
     }
 
+    fn deref_frame(
+        &self,
+        frame_idx: usize,
+        def_id: DefId,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        self.frames
+            .get(frame_idx)
+            .and_then(|frame| frame.get(&def_id))
+            .cloned()
+            .ok_or_else(|| RuntimeError {
+                message: "use of dangling reference (target frame already returned)".into(),
+                span,
+            })
+    }
+
     fn run_drops(&mut self, drop_vars: &[(DefId, DefId, Span)]) -> Result<(), RuntimeError> {
         for &(var_def, drop_def, span) in drop_vars.iter().rev() {
             if let Some(val) = self.current_frame_mut().get(&var_def).cloned()
@@ -689,7 +709,7 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                         let Value::Ref { frame_idx, def_id } = val else {
                             unreachable!("typechecked deref");
                         };
-                        return Ok(Flow::Value(self.frames[frame_idx][&def_id].clone()));
+                        return Ok(Flow::Value(self.deref_frame(frame_idx, def_id, expr.span)?));
                     }
                     UnaryOp::Neg | UnaryOp::Not => {}
                 }
@@ -837,7 +857,7 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                     other => return Ok(other),
                 };
                 while let Value::Ref { frame_idx, def_id } = obj_val {
-                    obj_val = self.frames[frame_idx][&def_id].clone();
+                    obj_val = self.deref_frame(frame_idx, def_id, expr.span)?;
                 }
                 match obj_val {
                     Value::Struct { fields, .. } => Ok(Flow::Value(fields[field].clone())),
@@ -1945,22 +1965,46 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
                 _ => unreachable!(),
             },
             ("mem", "box_get") => match args[0] {
-                Value::Int(id) => Ok(Value::Int(
-                    *self.shared.boxes.lock().unwrap().get(&id).unwrap_or(&0),
-                )),
+                Value::Int(id) => match self.shared.boxes.lock().unwrap().get(&id) {
+                    Some(val) => Ok(Value::Int(*val)),
+                    None => Err(RuntimeError {
+                        message: format!(
+                            "invalid box handle `{id}` (use-after-free, double-free, or never allocated)"
+                        ),
+                        span,
+                    }),
+                },
                 _ => unreachable!(),
             },
             ("mem", "box_set") => match (&args[0], &args[1]) {
                 (Value::Int(id), Value::Int(val)) => {
-                    self.shared.boxes.lock().unwrap().insert(*id, *val);
-                    Ok(Value::Unit)
+                    let mut boxes = self.shared.boxes.lock().unwrap();
+                    if boxes.contains_key(id) {
+                        boxes.insert(*id, *val);
+                        Ok(Value::Unit)
+                    } else {
+                        Err(RuntimeError {
+                            message: format!(
+                                "invalid box handle `{id}` (use-after-free, double-free, or never allocated)"
+                            ),
+                            span,
+                        })
+                    }
                 }
                 _ => unreachable!(),
             },
             ("mem", "box_free") => match args[0] {
                 Value::Int(id) => {
-                    self.shared.boxes.lock().unwrap().remove(&id);
-                    Ok(Value::Unit)
+                    if self.shared.boxes.lock().unwrap().remove(&id).is_some() {
+                        Ok(Value::Unit)
+                    } else {
+                        Err(RuntimeError {
+                            message: format!(
+                                "double-free of box handle `{id}` (already freed or never allocated)"
+                            ),
+                            span,
+                        })
+                    }
                 }
                 _ => unreachable!(),
             },
@@ -1974,47 +2018,63 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
             },
             ("mem", "rc_clone") => match args[0] {
                 Value::Int(id) => {
-                    if let Some((cnt, _)) = self.shared.rcs.lock().unwrap().get_mut(&id) {
+                    let mut rcs = self.shared.rcs.lock().unwrap();
+                    if let Some((cnt, _)) = rcs.get_mut(&id) {
                         *cnt += 1;
+                        Ok(Value::Int(id))
+                    } else {
+                        Err(RuntimeError {
+                            message: format!(
+                                "invalid rc handle `{id}` (use-after-drop, double-drop, or never allocated)"
+                            ),
+                            span,
+                        })
                     }
-                    Ok(Value::Int(id))
                 }
                 _ => unreachable!(),
             },
             ("mem", "rc_get") => match args[0] {
-                Value::Int(id) => Ok(Value::Int(
-                    self.shared
-                        .rcs
-                        .lock()
-                        .unwrap()
-                        .get(&id)
-                        .map(|(_, v)| *v)
-                        .unwrap_or(0),
-                )),
+                Value::Int(id) => match self.shared.rcs.lock().unwrap().get(&id) {
+                    Some((_, v)) => Ok(Value::Int(*v)),
+                    None => Err(RuntimeError {
+                        message: format!(
+                            "invalid rc handle `{id}` (use-after-drop, double-drop, or never allocated)"
+                        ),
+                        span,
+                    }),
+                },
                 _ => unreachable!(),
             },
             ("mem", "rc_count") => match args[0] {
-                Value::Int(id) => Ok(Value::Int(
-                    self.shared
-                        .rcs
-                        .lock()
-                        .unwrap()
-                        .get(&id)
-                        .map(|(c, _)| *c)
-                        .unwrap_or(0),
-                )),
+                Value::Int(id) => match self.shared.rcs.lock().unwrap().get(&id) {
+                    Some((c, _)) => Ok(Value::Int(*c)),
+                    None => Err(RuntimeError {
+                        message: format!(
+                            "invalid rc handle `{id}` (use-after-drop, double-drop, or never allocated)"
+                        ),
+                        span,
+                    }),
+                },
                 _ => unreachable!(),
             },
             ("mem", "rc_drop") => match args[0] {
                 Value::Int(id) => {
                     let mut rcs = self.shared.rcs.lock().unwrap();
-                    if let Some((cnt, _)) = rcs.get_mut(&id) {
-                        *cnt -= 1;
-                        if *cnt <= 0 {
-                            rcs.remove(&id);
+                    match rcs.get_mut(&id) {
+                        Some((cnt, _)) => {
+                            *cnt -= 1;
+                            if *cnt <= 0 {
+                                rcs.remove(&id);
+                            }
+                            Ok(Value::Unit)
                         }
+                        None => Err(RuntimeError {
+                            message: format!(
+                                "double-drop of rc handle `{id}` (already dropped or never allocated)"
+                            ),
+                            span,
+                        }),
                     }
-                    Ok(Value::Unit)
                 }
                 _ => unreachable!(),
             },
@@ -2394,11 +2454,21 @@ impl<'a, 'w, 'scope> Interpreter<'a, 'w, 'scope> {
             let new_val = if op == AssignOp::Assign {
                 rhs_val
             } else {
-                let cur_val = self.frames[frame_idx][&def_id].clone();
+                let cur_val = self.deref_frame(frame_idx, def_id, span)?;
                 let bin_op = assign_to_binary(op);
                 self.apply_binary(bin_op, cur_val, rhs_val, span)?
             };
-            self.frames[frame_idx].insert(def_id, new_val);
+            match self.frames.get_mut(frame_idx) {
+                Some(frame) => {
+                    frame.insert(def_id, new_val);
+                }
+                None => {
+                    return Err(RuntimeError {
+                        message: "use of dangling reference (target frame already returned)".into(),
+                        span,
+                    });
+                }
+            }
             return Ok(Flow::Value(Value::Unit));
         }
         if let ExprKind::Index {

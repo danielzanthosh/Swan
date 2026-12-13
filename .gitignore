@@ -8,3 +8,6 @@ editors/zed/grammar-src/bindings/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Local AI fix log (not committed)
+ANTIGRAVITY_FIXES.local.md

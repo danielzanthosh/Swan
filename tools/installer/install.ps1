@@ -37,7 +37,7 @@ function Write-Ok($msg)   { Write-Host "  [ok] " -ForegroundColor Green -NoNewli
 function Write-Warn($msg) { Write-Host "  [!]  " -ForegroundColor Yellow -NoNewline; Write-Host $msg }
 
 Write-Host ""
-Write-Host "  Swan Programming Language Installer (v0.1.0)" -ForegroundColor White
+Write-Host "  Swan Programming Language Installer (v0.1.1)" -ForegroundColor White
 Write-Host "  Write at the level you think. Control at the level you need." -ForegroundColor DarkGray
 Write-Host ""
 

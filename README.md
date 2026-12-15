@@ -53,6 +53,30 @@ sh tools/installer/install.sh
 curl -fsSL https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/install.sh | sh
 ```
 
+**Update Swan**
+
+Windows (PowerShell):
+```powershell
+irm https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/update.ps1 | iex
+```
+
+Linux / macOS:
+```sh
+curl -fsSL https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/update.sh | sh
+```
+
+**Uninstall Swan**
+
+Windows (PowerShell):
+```powershell
+irm https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/uninstall.ps1 | iex
+```
+
+Linux / macOS:
+```sh
+curl -fsSL https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/uninstall.sh | sh
+```
+
 *(Swan's compiler is implemented in Rust; Swan projects themselves contain zero Rust files.)*
 
 ```bash

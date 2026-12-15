@@ -9,10 +9,16 @@
 param(
     [string]$Prefix = "$env:LOCALAPPDATA\swan",
     [switch]$NoPath,
-    [switch]$NoEditors
+    [switch]$NoEditors,
+    [switch]$Help
 )
 
 $ErrorActionPreference = "Stop"
+if ($Help) {
+    Write-Host "Usage: update.ps1 [-Prefix <dir>] [-NoPath] [-NoEditors]"
+    Write-Host "Downloads and runs the latest official Swan installer."
+    exit 0
+}
 $InstallerUrl = "https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/install.ps1"
 $TempInstaller = Join-Path ([IO.Path]::GetTempPath()) ("swan-update-" + [guid]::NewGuid().ToString("N") + ".ps1")
 

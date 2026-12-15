@@ -35,6 +35,8 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           sh tools/installer/install.sh --help
+          sh tools/installer/update.sh --help
+          sh tools/installer/uninstall.sh --help
           sh tools/installer/install.sh --prefix "$RUNNER_TEMP/swan_inst" --no-path --no-editors
           "$RUNNER_TEMP/swan_inst/bin/swan" --version
           "$RUNNER_TEMP/swan_inst/bin/swanc" --version

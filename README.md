@@ -2,12 +2,12 @@
 
 > **Write at the level you think. Control at the level you need.**
 
-**Version:** `0.1.0` (Pre-Alpha)  
+**Version:** `0.1.1` (Pre-Alpha)  
 **Execution Model:** Supports both a **tree-walking interpreter** (`swan run`) and **native executable compilation** (`swan build` / `swanc`, emitting C11 compiled via system `gcc`/`clang`/`cc` to standalone `.exe`/ELF binaries with `-g` debug info in debug builds and `-O2` in release builds), plus textual LLVM IR emission (`swanc --emit llvm-ir`).
 
 ---
 
-## Implemented Features (`0.1.0`)
+## Implemented Features (`0.1.1`)
 
 - **Types & Bindings**: `Int` (`i64`), `Float` (`f64`), `Bool`, `Char`, `String` (with `\(...)` interpolation and `+` concatenation), `Unit`, `:=` immutable bindings, `mut` mutable bindings, `_ :=` wildcard discards, tuple destructuring `(a, b) := ...`, local type inference (including `mut xs: [T] := []`), explicit `as` casts, `.to_float()` / `.to_int()` / `.to_string()`, and `.parse_int()` / `.parse_float()`.
 - **Control Flow**: `if`/`else` expressions, `if let`, `while`, `loop`, `for ... in` (over ranges `..` / `..=`, arrays, and sets), `return`, `break`, `continue`, `unsafe { ... }`, `async { ... }` / `await`.

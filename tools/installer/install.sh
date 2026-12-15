@@ -41,7 +41,7 @@ EOF
 done
 
 echo ""
-echo "  Swan Programming Language Installer (v0.1.0)"
+echo "  Swan Programming Language Installer (v0.1.1)"
 echo "  Write at the level you think. Control at the level you need."
 echo ""
 

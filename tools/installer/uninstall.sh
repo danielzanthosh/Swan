@@ -41,7 +41,7 @@ fi
 for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
     if [ -f "$rc" ]; then
         tmp="$rc.swan-tmp"
-        if awk -v bin="$BIN_DIR" 'index($0, "export PATH=\"" bin ":\\$PATH\"") == 0 { print }' "$rc" > "$tmp"; then
+        if awk -v bin="$BIN_DIR" 'index($0, "export PATH=\"" bin ":$PATH\"") == 0 { print }' "$rc" > "$tmp"; then
             if ! cmp -s "$rc" "$tmp"; then
                 cat "$tmp" > "$rc"
                 echo "Removed Swan PATH entry from $rc"

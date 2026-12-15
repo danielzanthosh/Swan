@@ -40,7 +40,6 @@ jobs:
           sh tools/installer/install.sh --prefix "$RUNNER_TEMP/swan_inst" --no-path --no-editors
           "$RUNNER_TEMP/swan_inst/bin/swan" --version
           "$RUNNER_TEMP/swan_inst/bin/swanc" --version
-          sh tools/installer/uninstall.sh --prefix "$RUNNER_TEMP/swan_inst"
       - name: Test Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -49,10 +48,16 @@ jobs:
           .\tools\installer\install.ps1 -Prefix "$env:RUNNER_TEMP\swan_inst" -NoPath -NoEditors
           & "$env:RUNNER_TEMP\swan_inst\bin\swan.exe" --version
           & "$env:RUNNER_TEMP\swan_inst\bin\swanc.exe" --version
-          .\tools\installer\uninstall.ps1 -Prefix "$env:RUNNER_TEMP\swan_inst"
       - name: Upload downloadable CI build artifact
         if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
           name: swan-ci-${{ matrix.os }}
           path: ${{ runner.temp }}/swan_inst/bin/*
+      - name: Test Unix uninstaller
+        if: runner.os != 'Windows'
+        run: sh tools/installer/uninstall.sh --prefix "$RUNNER_TEMP/swan_inst"
+      - name: Test Windows uninstaller
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\tools\installer\uninstall.ps1 -Prefix "$env:RUNNER_TEMP\swan_inst"

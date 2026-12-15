@@ -2,6 +2,7 @@
 name = "swan"
 version = "0.1.0"
 edition = "2024"
+default-run = "swan"
 description = "The Swan Programming Language compiler, toolchain, and interpreter"
 
 [[bin]]

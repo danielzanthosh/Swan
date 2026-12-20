@@ -528,10 +528,59 @@ impl<'a> CGen<'a> {
             Type::Range => {
                 let _ = writeln!(
                     out,
-                    "{}printf(\"%\" PRId64 \"..%s\" PRId64, ({v}).start, ({v}).inclusive ? \"=\" : \"\", ({v}).end);",
+                    "{}printf(\"%\" PRId64 \"..%s\" \"%\" PRId64, ({v}).start, ({v}).inclusive ? \"=\" : \"\", ({v}).end);",
                     ind,
                     v = val
                 );
+            }
+            Type::Map(k, v) => {
+                let ktmp = self.next_tmp();
+                let vtmp = self.next_tmp();
+                let kcty = self.c_type(k);
+                let vcty = self.c_type(v);
+                let _ = writeln!(out, "{}printf(\"{{\");", ind);
+                let _ = writeln!(
+                    out,
+                    "{}{{ for (int64_t _i = 0; _i < ({v}).len; _i++) {{ if (_i) printf(\", \");",
+                    ind,
+                    v = val
+                );
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = ({v}).items[_i].key;",
+                    ind,
+                    kcty,
+                    ktmp,
+                    v = val
+                );
+                self.emit_composite_print(out, &format!("{ind}    "), &ktmp, k);
+                let _ = writeln!(out, "printf(\": \");");
+                let _ = writeln!(
+                    out,
+                    "{}{} {} = ({v}).items[_i].val;",
+                    ind,
+                    vcty,
+                    vtmp,
+                    v = val
+                );
+                self.emit_composite_print(out, &format!("{ind}    "), &vtmp, v);
+                let _ = writeln!(out, "{}}} }}", ind);
+                let _ = writeln!(out, "{}printf(\"}}\");", ind);
+            }
+            Type::Set(t) => {
+                let tmp = self.next_tmp();
+                let cty = self.c_type(t);
+                let _ = writeln!(out, "{}printf(\"#{{\");", ind);
+                let _ = writeln!(
+                    out,
+                    "{}{{ for (int64_t _i = 0; _i < ({v}).len; _i++) {{ if (_i) printf(\", \");",
+                    ind,
+                    v = val
+                );
+                let _ = writeln!(out, "{}{} {} = ({v}).items[_i];", ind, cty, tmp, v = val);
+                self.emit_composite_print(out, &format!("{ind}    "), &tmp, t);
+                let _ = writeln!(out, "{}}} }}", ind);
+                let _ = writeln!(out, "{}printf(\"}}\");", ind);
             }
             Type::Array(elem) => {
                 let etmp = self.next_tmp();
@@ -2401,7 +2450,22 @@ impl<'a> CGen<'a> {
                             let _ = writeln!(out, "{}printf(\"%s\\n\", {});", ind, av);
                         }
                         _ => {
-                            self.emit_composite_print(out, &ind, &av, aty);
+                            let needs_temp = matches!(
+                                self.effective_type(aty),
+                                Type::Array(_)
+                                    | Type::Tuple(_)
+                                    | Type::Map(_, _)
+                                    | Type::Set(_)
+                                    | Type::Range
+                            );
+                            if needs_temp {
+                                let tmp = self.next_tmp();
+                                let cty = self.c_type(aty);
+                                let _ = writeln!(out, "{} {} {} = {};", ind, cty, tmp, av);
+                                self.emit_composite_print(out, &ind, &tmp, aty);
+                            } else {
+                                self.emit_composite_print(out, &ind, &av, aty);
+                            }
                             let _ = writeln!(out, "{}printf(\"\\n\");", ind);
                         }
                     }

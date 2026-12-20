@@ -60,8 +60,9 @@ pub fn compile_file_to_llvm_ir(entry_path: &Path) -> Result<String, String> {
     if let Some(construct) = find_unsupported_construct(&program) {
         return Err(format!(
             "error: LLVM IR emission is currently limited to simple programs \
-             (plain functions, literals, arithmetic, if/while/loop, assignments, \
-             print, and calls to user functions); unsupported construct: {construct}\n"
+             (plain functions, scalar literals/arithmetic, if/while/loop, assignments, \
+             print of scalar/String/Unit values, and calls to user functions); \
+             unsupported construct: {construct}"
         ));
     }
 
@@ -191,11 +192,14 @@ pub fn emit_llvm_ir(
     let mut out = String::from(
         "; Swan LLVM IR (target-independent)\n\
          declare i32 @printf(ptr, ...)\n\
+         declare i32 @strcmp(ptr, ptr)\n\
          @.fmt_int = private unnamed_addr constant [5 x i8] c\"%lld\\0A\\00\"\n\
          @.fmt_flt = private unnamed_addr constant [4 x i8] c\"%g\\0A\\00\"\n\
          @.fmt_str = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\"\n\
+         @.fmt_char = private unnamed_addr constant [4 x i8] c\"%c\\0A\\00\"\n\
          @.str_true = private unnamed_addr constant [5 x i8] c\"true\\00\"\n\
-         @.str_false = private unnamed_addr constant [6 x i8] c\"false\\00\"\n",
+         @.str_false = private unnamed_addr constant [6 x i8] c\"false\\00\"\n\
+         @.str_unit = private unnamed_addr constant [3 x i8] c\"()\\00\"\n",
     );
     out.push_str(&ll.globals);
     out.push('\n');
@@ -239,6 +243,59 @@ impl<'a> LlvmEmitter<'a> {
             Type::Unit | Type::Never | Type::Error => "void",
             _ => "i64",
         }
+    }
+
+    /// Emit `and`/`or` with short-circuit control flow instead of evaluating
+    /// both operands unconditionally.
+    fn emit_logical(&mut self, op: BinaryOp, lhs: &Expr, rhs: &Expr) -> (Option<String>, bool) {
+        let (lv, lterm) = self.emit_expr(lhs);
+        if lterm {
+            return (None, true);
+        }
+        let l = lv.unwrap_or_else(|| "0".to_owned());
+        let slot = self.next_reg();
+        let _ = writeln!(self.fns, "  {} = alloca i1", slot);
+        let rhs_lbl = self.next_lbl("sc_rhs");
+        let false_lbl = self.next_lbl("sc_false");
+        let true_lbl = self.next_lbl("sc_true");
+        let merge = self.next_lbl("sc_merge");
+        match op {
+            BinaryOp::And => {
+                let _ = writeln!(
+                    self.fns,
+                    "  br i1 {}, label %{}, label %{}",
+                    l, rhs_lbl, false_lbl
+                );
+            }
+            BinaryOp::Or => {
+                let _ = writeln!(
+                    self.fns,
+                    "  br i1 {}, label %{}, label %{}",
+                    l, true_lbl, rhs_lbl
+                );
+            }
+            _ => unreachable!(),
+        }
+        let _ = writeln!(self.fns, "{}:", rhs_lbl);
+        let (rv, rterm) = self.emit_expr(rhs);
+        if !rterm {
+            let r = rv.unwrap_or_else(|| "0".to_owned());
+            let _ = writeln!(
+                self.fns,
+                "  br i1 {}, label %{}, label %{}",
+                r, true_lbl, false_lbl
+            );
+        }
+        let _ = writeln!(self.fns, "{}:", true_lbl);
+        let _ = writeln!(self.fns, "  store i1 true, ptr {}", slot);
+        let _ = writeln!(self.fns, "  br label %{}", merge);
+        let _ = writeln!(self.fns, "{}:", false_lbl);
+        let _ = writeln!(self.fns, "  store i1 false, ptr {}", slot);
+        let _ = writeln!(self.fns, "  br label %{}", merge);
+        let _ = writeln!(self.fns, "{}:", merge);
+        let r = self.next_reg();
+        let _ = writeln!(self.fns, "  {} = load i1, ptr {}", r, slot);
+        (Some(r), false)
     }
 
     fn intern_str(&mut self, s: &str) -> (String, usize) {
@@ -515,6 +572,9 @@ impl<'a> LlvmEmitter<'a> {
                 }
             }
             ExprKind::Binary { op, lhs, rhs } => {
+                if matches!(op, BinaryOp::And | BinaryOp::Or) {
+                    return self.emit_logical(*op, lhs, rhs);
+                }
                 let (lv, lt) = self.emit_expr(lhs);
                 if lt {
                     return (None, true);
@@ -526,6 +586,22 @@ impl<'a> LlvmEmitter<'a> {
                 let l = lv.unwrap_or_else(|| "0".to_owned());
                 let r = rv.unwrap_or_else(|| "0".to_owned());
                 let lty = self.tc.node_types[&lhs.id];
+                if lty == self.tc.types.string {
+                    let cmp = self.next_reg();
+                    let _ = writeln!(
+                        self.fns,
+                        "  {} = call i32 @strcmp(ptr {}, ptr {})",
+                        cmp, l, r
+                    );
+                    let res = self.next_reg();
+                    let inst = match op {
+                        BinaryOp::Eq => format!("icmp eq i32 {}, 0", cmp),
+                        BinaryOp::Ne => format!("icmp ne i32 {}, 0", cmp),
+                        _ => unreachable!(),
+                    };
+                    let _ = writeln!(self.fns, "  {} = {}", res, inst);
+                    return (Some(res), false);
+                }
                 let is_flt = self.llvm_ty(lty) == "double";
                 let res = self.next_reg();
                 let inst = match (op, is_flt) {
@@ -554,8 +630,6 @@ impl<'a> LlvmEmitter<'a> {
                     (BinaryOp::Gt, true) => format!("fcmp ogt double {}, {}", l, r),
                     (BinaryOp::Ge, false) => format!("icmp sge i64 {}, {}", l, r),
                     (BinaryOp::Ge, true) => format!("fcmp oge double {}, {}", l, r),
-                    (BinaryOp::And, _) => format!("and i1 {}, {}", l, r),
-                    (BinaryOp::Or, _) => format!("or i1 {}, {}", l, r),
                     _ => format!("add i64 {}, {}", l, r),
                 };
                 let _ = writeln!(self.fns, "  {} = {}", res, inst);
@@ -572,20 +646,38 @@ impl<'a> LlvmEmitter<'a> {
                 {
                     let llty = self.llvm_ty(self.tc.def_types[&dest]);
                     if let Some(mut v) = rv {
-                        if *op != crate::ast::AssignOp::Assign && llty == "i64" {
-                            let cur = self.next_reg();
-                            let _ = writeln!(self.fns, "  {} = load i64, ptr {}", cur, ptr);
-                            let nxt = self.next_reg();
-                            let opc = match op {
-                                crate::ast::AssignOp::AddAssign => "add",
-                                crate::ast::AssignOp::SubAssign => "sub",
-                                crate::ast::AssignOp::MulAssign => "mul",
-                                crate::ast::AssignOp::DivAssign => "sdiv",
-                                crate::ast::AssignOp::RemAssign => "srem",
-                                crate::ast::AssignOp::Assign => unreachable!(),
-                            };
-                            let _ = writeln!(self.fns, "  {} = {} i64 {}, {}", nxt, opc, cur, v);
-                            v = nxt;
+                        if *op != crate::ast::AssignOp::Assign {
+                            if llty == "i64" {
+                                let cur = self.next_reg();
+                                let _ = writeln!(self.fns, "  {} = load i64, ptr {}", cur, ptr);
+                                let nxt = self.next_reg();
+                                let opc = match op {
+                                    crate::ast::AssignOp::AddAssign => "add",
+                                    crate::ast::AssignOp::SubAssign => "sub",
+                                    crate::ast::AssignOp::MulAssign => "mul",
+                                    crate::ast::AssignOp::DivAssign => "sdiv",
+                                    crate::ast::AssignOp::RemAssign => "srem",
+                                    crate::ast::AssignOp::Assign => unreachable!(),
+                                };
+                                let _ =
+                                    writeln!(self.fns, "  {} = {} i64 {}, {}", nxt, opc, cur, v);
+                                v = nxt;
+                            } else if llty == "double" {
+                                let cur = self.next_reg();
+                                let _ = writeln!(self.fns, "  {} = load double, ptr {}", cur, ptr);
+                                let nxt = self.next_reg();
+                                let opc = match op {
+                                    crate::ast::AssignOp::AddAssign => "fadd",
+                                    crate::ast::AssignOp::SubAssign => "fsub",
+                                    crate::ast::AssignOp::MulAssign => "fmul",
+                                    crate::ast::AssignOp::DivAssign => "fdiv",
+                                    crate::ast::AssignOp::RemAssign => unreachable!(),
+                                    crate::ast::AssignOp::Assign => unreachable!(),
+                                };
+                                let _ =
+                                    writeln!(self.fns, "  {} = {} double {}, {}", nxt, opc, cur, v);
+                                v = nxt;
+                            }
                         }
                         let _ = writeln!(self.fns, "  store {} {}, ptr {}", llty, v, ptr);
                     }
@@ -701,6 +793,21 @@ impl<'a> LlvmEmitter<'a> {
                                     self.fns,
                                     "  call i32 (ptr, ...) @printf(ptr @.fmt_str, ptr {})",
                                     sel
+                                );
+                            }
+                            Type::Char => {
+                                let c32 = self.next_reg();
+                                let _ = writeln!(self.fns, "  {} = trunc i64 {} to i32", c32, val);
+                                let _ = writeln!(
+                                    self.fns,
+                                    "  call i32 (ptr, ...) @printf(ptr @.fmt_char, i32 {})",
+                                    c32
+                                );
+                            }
+                            Type::Unit => {
+                                let _ = writeln!(
+                                    self.fns,
+                                    "  call i32 (ptr, ...) @printf(ptr @.fmt_str, ptr @.str_unit)"
                                 );
                             }
                             _ => {}

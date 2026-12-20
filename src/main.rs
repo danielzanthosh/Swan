@@ -21,10 +21,11 @@ use swan::source::{SourceMap, StringInterner};
 
 fn print_usage() {
     let c = color::enabled_for_stdout();
-    println!(
-        "{}",
-        color::bold_cyan("Swan 0.1.0 - The Swan package manager and build tool", c)
+    let title = format!(
+        "Swan {} - The Swan package manager and build tool",
+        env!("CARGO_PKG_VERSION")
     );
+    println!("{}", color::bold_cyan(&title, c));
     println!();
     println!("{}", color::bold_green("USAGE:", c));
     println!("    swan <COMMAND> [OPTIONS]");
@@ -150,7 +151,7 @@ fn main() {
             return;
         }
         "-V" | "--version" => {
-            println!("swan 0.1.0");
+            println!("swan {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         _ => {}

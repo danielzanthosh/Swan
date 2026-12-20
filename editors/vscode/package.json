@@ -2,7 +2,7 @@
   "name": "swan-language",
   "displayName": "Swan Programming Language",
   "description": "Syntax highlighting, language configuration, and LSP support for the Swan programming language",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "swan-lang",
   "engines": {
     "vscode": "^1.80.0"

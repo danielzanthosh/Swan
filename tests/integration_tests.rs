@@ -416,7 +416,20 @@ fn tests_swanc_and_swan_cargo_like_commands() {
         .output()
         .expect("swanc --version");
     assert!(ver.status.success());
-    assert!(String::from_utf8_lossy(&ver.stdout).contains("swanc 0.1.0"));
+    assert!(
+        String::from_utf8_lossy(&ver.stdout)
+            .contains(&format!("swanc {}", env!("CARGO_PKG_VERSION")))
+    );
+
+    let swan_ver = std::process::Command::new(swan_exe)
+        .arg("--version")
+        .output()
+        .expect("swan --version");
+    assert!(swan_ver.status.success());
+    assert!(
+        String::from_utf8_lossy(&swan_ver.stdout)
+            .contains(&format!("swan {}", env!("CARGO_PKG_VERSION")))
+    );
 
     let sample = dir.join("sample.swan");
     std::fs::write(&sample, "fn main() {\n    print(42)\n}\n").unwrap();
@@ -1754,6 +1767,35 @@ fn main() {
 }
 
 #[test]
+fn native_and_interp_agree_on_collection_and_range_printing() {
+    // Map/Set/Range values print the same contents in both engines.
+    let src = r#"enum Status {
+    Pending
+    Done
+}
+
+struct P {
+    x: Int
+}
+
+fn main() {
+    print(Ok(42))
+    print(Status.Done)
+    print(P { x: 1 })
+    print({1: 2, 3: 4})
+    print(#{1, 2, 2, 3})
+    print(0..3)
+    print(0..=3)
+}
+"#;
+    let out = fn_parity("collection_range_printing", src);
+    assert_eq!(
+        out,
+        "<enum>\n<enum>\n<struct>\n{1: 2, 3: 4}\n#{1, 2, 3}\n0..3\n0..=3\n"
+    );
+}
+
+#[test]
 fn native_stdout_is_byte_exact_no_crlf_translation() {
     // MED-3 (Windows): generated C must put stdout in binary mode so
     // embedded \n is not translated to \r\n.
@@ -1993,4 +2035,100 @@ fn nested_fn_rejected_by_llvm_backend() {
     let err = swan::llvm::compile_file_to_llvm_ir(&path)
         .expect_err("LLVM backend must reject nested functions explicitly");
     assert!(err.contains("nested functions"), "got: {err}");
+}
+
+#[test]
+fn llvm_emits_string_equality_via_strcmp() {
+    let dir = std::env::temp_dir().join("swan_llvm_str_eq_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.swan");
+    std::fs::write(
+        &path,
+        "fn main() {\n    mut s := \"hello\"\n    mut t := \"hello\"\n    print(s == t)\n}\n",
+    )
+    .unwrap();
+    let ir = swan::llvm::compile_file_to_llvm_ir(&path)
+        .expect("LLVM IR should emit for string equality");
+    assert!(ir.contains("declare i32 @strcmp(ptr, ptr)"), "got: {ir}");
+    assert!(ir.contains("call i32 @strcmp"), "got: {ir}");
+    assert!(ir.contains("icmp eq i32"), "got: {ir}");
+}
+
+#[test]
+fn llvm_short_circuits_logical_and() {
+    // RHS (division by zero) must not be emitted/executed when LHS is false.
+    let dir = std::env::temp_dir().join("swan_llvm_short_circuit_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.swan");
+    std::fs::write(
+        &path,
+        "fn main() {\n    if false && (1 / 0 == 0) {\n        print(\"bad\")\n    } else {\n        print(\"ok\")\n    }\n}\n",
+    )
+    .unwrap();
+    let ir = swan::llvm::compile_file_to_llvm_ir(&path)
+        .expect("LLVM IR should emit for short-circuit and");
+    assert!(ir.contains("label %sc_rhs"), "got: {ir}");
+    assert!(ir.contains("label %sc_false"), "got: {ir}");
+    assert!(ir.contains("label %sc_merge"), "got: {ir}");
+    // The division-by-zero RHS lives inside the guarded sc_rhs block, only
+    // reached when the left-hand side is true (short-circuit semantics).
+    let rhs_start = ir.find("sc_rhs_0:").expect("sc_rhs block label");
+    let rhs_end = ir.find("sc_true_2:").expect("sc_true block label");
+    assert!(
+        rhs_start < rhs_end,
+        "sc_rhs block must precede sc_true: {ir}"
+    );
+    assert!(
+        ir[rhs_start..rhs_end].contains("sdiv i64 1, 0"),
+        "division-by-zero RHS must be inside sc_rhs: {ir}"
+    );
+}
+
+#[test]
+fn llvm_emits_float_compound_assignment() {
+    let dir = std::env::temp_dir().join("swan_llvm_float_assign_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.swan");
+    std::fs::write(
+        &path,
+        "fn main() {\n    mut x := 0.0\n    x += 1.5\n    x += 2.5\n    print(x)\n}\n",
+    )
+    .unwrap();
+    let ir = swan::llvm::compile_file_to_llvm_ir(&path)
+        .expect("LLVM IR should emit for float compound assignment");
+    assert!(ir.contains("fadd double"), "got: {ir}");
+    assert!(ir.contains("store double"), "got: {ir}");
+    assert!(
+        !ir.contains("sdiv i64"),
+        "float assignment must not use integer sdiv: {ir}"
+    );
+}
+
+#[test]
+fn llvm_emits_char_and_unit_printing() {
+    let dir = std::env::temp_dir().join("swan_llvm_char_unit_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.swan");
+    std::fs::write(&path, "fn main() {\n    print('a')\n    print(())\n}\n").unwrap();
+    let ir = swan::llvm::compile_file_to_llvm_ir(&path)
+        .expect("LLVM IR should emit for char and unit printing");
+    assert!(ir.contains("@.fmt_char"), "got: {ir}");
+    assert!(ir.contains("trunc i64"), "got: {ir}");
+    assert!(ir.contains("@.str_unit"), "got: {ir}");
+}
+
+#[test]
+fn llvm_rejects_array_printing_with_clear_error() {
+    let dir = std::env::temp_dir().join("swan_llvm_array_reject_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.swan");
+    std::fs::write(&path, "fn main() {\n    print([1, 2])\n}\n").unwrap();
+    let err = swan::llvm::compile_file_to_llvm_ir(&path)
+        .expect_err("LLVM backend must reject array literals explicitly");
+    assert!(err.contains("array literals"), "got: {err}");
 }

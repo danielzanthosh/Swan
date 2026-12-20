@@ -18,7 +18,7 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             archive: swan-linux-x86_64.tar.gz
-          - os: macos-latest
+          - os: macos-14
             target: aarch64-apple-darwin
             archive: swan-macos-arm64.tar.gz
           - os: macos-latest
@@ -44,6 +44,16 @@ jobs:
           cp tools/installer/install.sh tools/installer/uninstall.sh dist/swan/
           cp editors/vscode/swan-language-0.1.0.vsix dist/swan/
           tar -C dist -czf "${{ matrix.archive }}" swan
+      - name: Generate SHA-256 checksums (Unix)
+        if: runner.os != 'Windows'
+        run: sha256sum "${{ matrix.archive }}" > "${{ matrix.archive }}.sha256"
+      - name: Smoke test packaged binaries (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          ./dist/swan/bin/swan --version
+          ./dist/swan/bin/swanc --version
+          printf 'fn main() {\n    print("hello from packaged binary")\n}\n' > /tmp/hello.swan
+          ./dist/swan/bin/swan run /tmp/hello.swan
       - name: Package Windows archive
         if: runner.os == 'Windows'
         shell: pwsh
@@ -54,10 +64,26 @@ jobs:
           Copy-Item tools\installer\install.ps1, tools\installer\uninstall.ps1 dist\swan\
           Copy-Item editors\vscode\swan-language-0.1.0.vsix dist\swan\
           Compress-Archive -Path dist\swan -DestinationPath "${{ matrix.archive }}" -Force
+      - name: Generate SHA-256 checksums (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Get-FileHash "${{ matrix.archive }}" -Algorithm SHA256 | Select-Object -ExpandProperty Hash | Set-Content "${{ matrix.archive }}.sha256"
+      - name: Smoke test packaged binaries (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & dist\swan\bin\swan.exe --version
+          & dist\swan\bin\swanc.exe --version
+          'fn main() { print("hello from packaged binary") }' | Out-File -FilePath $env:TEMP\hello.swan -Encoding utf8NoBOM
+          & dist\swan\bin\swan.exe run $env:TEMP\hello.swan
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.archive }}
           path: ${{ matrix.archive }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}-checksums
+          path: ${{ matrix.archive }}.sha256
 
   publish-release:
     needs: build-release

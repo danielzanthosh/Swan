@@ -19,10 +19,11 @@ use swan::typecheck::typecheck_program;
 
 fn print_help() {
     let c = color::enabled_for_stdout();
-    println!(
-        "{}",
-        color::bold_cyan("swanc 0.1.0 - The Swan native compiler", c)
+    let title = format!(
+        "swanc {} - The Swan native compiler",
+        env!("CARGO_PKG_VERSION")
     );
+    println!("{}", color::bold_cyan(&title, c));
     println!();
     println!("{}", color::bold_green("USAGE:", c));
     println!("    swanc [OPTIONS] <INPUT>");
@@ -75,7 +76,7 @@ fn main() {
                 return;
             }
             "-V" | "--version" => {
-                println!("swanc 0.1.0");
+                println!("swanc {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
             "-v" | "--verbose" => {

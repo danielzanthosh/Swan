@@ -37,9 +37,6 @@ function Write-Ok($msg)   { Write-Host "  [ok] " -ForegroundColor Green -NoNewli
 function Write-Warn($msg) { Write-Host "  [!]  " -ForegroundColor Yellow -NoNewline; Write-Host $msg }
 
 Write-Host ""
-Write-Host "  Swan Programming Language Installer (v0.1.1)" -ForegroundColor White
-Write-Host "  Write at the level you think. Control at the level you need." -ForegroundColor DarkGray
-Write-Host ""
 
 # 1. Locate local Swan repository if running from a checkout
 $RepoRoot = $null
@@ -50,6 +47,17 @@ if ($Candidate -and (Test-Path (Join-Path $Candidate.Path "Cargo.toml")) -and (T
 } elseif ((Test-Path "Cargo.toml") -and (Test-Path "src\bin\swanc.rs")) {
     $RepoRoot = (Get-Location).Path
 }
+
+$SwanVersion = "0.1.1"
+if ($RepoRoot -and (Test-Path (Join-Path $RepoRoot "Cargo.toml"))) {
+    $CargoToml = Get-Content (Join-Path $RepoRoot "Cargo.toml")
+    $VersionLine = $CargoToml | Where-Object { $_ -match '^version\s*=' } | Select-Object -First 1
+    if ($VersionLine -match '"([^"]+)"') {
+        $SwanVersion = $Matches[1]
+    }
+}
+
+Write-Host "  Swan Programming Language Installer (v$SwanVersion)" -ForegroundColor White
 
 $BinDir = Join-Path $Prefix "bin"
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null

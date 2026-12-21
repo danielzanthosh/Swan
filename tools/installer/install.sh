@@ -4,6 +4,7 @@ set -eu
 PREFIX="${SWAN_HOME:-$HOME/.swan}"
 NO_PATH=0
 NO_EDITORS=0
+REPO_ROOT=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -41,12 +42,8 @@ EOF
 done
 
 echo ""
-echo "  Swan Programming Language Installer (v0.1.1)"
-echo "  Write at the level you think. Control at the level you need."
-echo ""
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-REPO_ROOT=""
 TMP_CLONE=""
 TMP_DL=""
 INSTALLED_PREBUILT=0
@@ -56,6 +53,15 @@ if [ -f "$SCRIPT_DIR/../../Cargo.toml" ] && [ -f "$SCRIPT_DIR/../../src/bin/swan
 elif [ -f "./Cargo.toml" ] && [ -f "./src/bin/swanc.rs" ]; then
     REPO_ROOT="$(pwd)"
 fi
+
+SWAN_VERSION="0.1.1"
+if [ -n "$REPO_ROOT" ] && [ -f "$REPO_ROOT/Cargo.toml" ]; then
+    SWAN_VERSION="$(grep '^version' "$REPO_ROOT/Cargo.toml" | head -1 | sed 's/.*= *"\(.*\)".*/\1/' || echo "0.1.1")"
+fi
+
+echo "  Swan Programming Language Installer (v$SWAN_VERSION)"
+echo "  Write at the level you think. Control at the level you need."
+echo ""
 
 BIN_DIR="$PREFIX/bin"
 mkdir -p "$BIN_DIR"

@@ -30,7 +30,16 @@ jobs:
           cargo run --bin swan -- run examples/factorial.swan
           cargo run --bin swan -- run examples/structs_enums.swan
           cargo run --bin swan -- run examples/collections_and_errors.swan
+          cargo run --bin swan -- run examples/hello.swan
+          cargo run --bin swan -- run examples/stdlib_demo.swan
+          cargo run --bin swan -- check examples/contacts.swan
+          cargo run --bin swan -- check examples/safety_demo.swan
           cargo run --bin swan -- run tools/swan-book/src/main.swan
+      - name: Run contacts and safety_demo examples (Unix only)
+        if: runner.os != 'Windows'
+        run: |
+          cargo run --bin swan -- run examples/contacts.swan <<< $'list\nquit'
+          cargo run --bin swan -- run examples/safety_demo.swan
       - name: Test Unix installer (Linux/macOS)
         if: runner.os != 'Windows'
         run: |

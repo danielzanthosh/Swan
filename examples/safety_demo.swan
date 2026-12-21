@@ -1,0 +1,31 @@
+/// Memory Safety Demo — Swan's borrow checker prevents memory bugs at compile time.
+
+struct Buffer {
+    data: String
+}
+
+fn main() {
+    // 1. Use-after-move: non-Copy types moved, not copied
+    mut s1 := Buffer { data: "hello".to_string() }
+    mut s2 := s1          // s1 moved into s2
+    // print(s1.data)      // UNCOMMENT: error[E0382] use of moved value `s1`
+
+    // 2. Double mutable borrow: prevents data races at compile time
+    mut buf := 100
+    mut r1 := &mut buf
+    // mut r2 := &mut buf  // UNCOMMENT: error[E0502] cannot borrow as mutable more than once
+
+    // 3. Mutation while borrowed through shared reference
+    mut v := 10
+    mut r := &v
+    // v = 20              // UNCOMMENT: error[E0506] cannot assign to `v` because it is borrowed
+
+    // 4. Immutable parameter: can't assign through & param
+    fn read_only(x: Int) {
+        // x = 20            // UNCOMMENT: error[E0384] cannot assign to immutable parameter
+    }
+
+    print(s2.data)
+    print(buf)
+    print(v)
+}

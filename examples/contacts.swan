@@ -1,0 +1,121 @@
+/// Contact Manager — demonstrates Swan's type safety, memory safety, and borrow checking.
+/// Features: Option<T> (from Map.get), Map<K,V>, structs, pattern matching, borrow checker.
+
+import std.io
+
+struct Contact {
+    id: Int
+    name: String
+    email: String
+    phone: String
+}
+
+fn read_line(prompt: String) -> String {
+    io.input(prompt)
+}
+
+fn read_id(prompt: String) -> Int {
+    io.input_int(prompt)
+}
+
+fn add_contact(mut book: Map<String, Contact>, mut next_id: Int) -> Int {
+    mut name := read_line("Name: ")
+    print("Email (blank for none): ")
+    mut email := read_line("".to_string())
+    print("Phone (blank for none): ")
+    mut phone := read_line("".to_string())
+    mut c := Contact { id: next_id, name: name, email: email, phone: phone };
+    mut key := next_id.to_string()
+    book.set(key, c)
+    print("Added contact #\(next_id)")
+    next_id + 1
+}
+
+fn list_contacts(book: Map<String, Contact>) {
+    if book.is_empty() {
+        print("No contacts.")
+        return
+    }
+    print("=== Contacts ===")
+    for key in book.keys() {
+        match book.get(key) {
+            Some(c) => {
+                if c.email.len() > 0 {
+                    print("#\(c.id) \(c.name) <\(c.email)>")
+                } else if c.phone.len() > 0 {
+                    print("#\(c.id) \(c.name) (\(c.phone))")
+                } else {
+                    print("#\(c.id) \(c.name)")
+                }
+            },
+            None => {},
+        }
+    }
+}
+
+fn find_contact(book: Map<String, Contact>, id: Int) -> Option<Contact> {
+    book.get(id.to_string())
+}
+
+fn main() {
+    mut book: Map<String, Contact> := Map.new()
+    mut next_id := 1
+    book.set("1", Contact { id: 1, name: "Ada Lovelace", email: "ada@example.com".to_string(), phone: "".to_string() })
+    book.set("2", Contact { id: 2, name: "Grace Hopper", email: "".to_string(), phone: "555-0100".to_string() })
+    next_id = 3
+
+    loop {
+        print("")
+        print("Contact Manager — Swan Lang Demo")
+        print("  add    - add a contact")
+        print("  list   - list all contacts")
+        print("  find   - find a contact by id")
+        print("  update - update a contact name")
+        print("  delete - delete a contact")
+        print("  quit   - exit")
+        mut cmd := read_line("Command: ")
+        match cmd {
+            "add" => {
+                mut nid := next_id
+                next_id = add_contact(book, nid)
+            },
+            "list" => list_contacts(book),
+            "find" => {
+                mut id := read_id("Id: ")
+                match find_contact(book, id) {
+                    Some(c) => print("#\(c.id) \(c.name) email=\(c.email) phone=\(c.phone)"),
+                    None => print("Contact #\(id) not found"),
+                }
+            },
+            "update" => {
+                mut id := read_id("Id to update: ")
+                match find_contact(book, id) {
+                    Some(c) => {
+                        print("Updating \(c.name) (blank to keep)")
+                        mut new_name := read_line("New name: ")
+                        mut final_name := if new_name.len() > 0 { new_name } else { c.name }
+                        mut updated := Contact { id: c.id, name: final_name, email: c.email, phone: c.phone }
+                        book.set(id.to_string(), updated)
+                        print("Updated contact #\(id)")
+                    },
+                    None => print("Contact #\(id) not found"),
+                }
+            },
+            "delete" => {
+                mut id := read_id("Id to delete: ")
+                match find_contact(book, id) {
+                    Some(_) => {
+                        book.remove(id.to_string())
+                        print("Deleted contact #\(id)")
+                    },
+                    None => print("Contact #\(id) not found"),
+                }
+            },
+            "quit" => {
+                print("Goodbye!")
+                break
+            },
+            _ => print("Unknown command: \(cmd)"),
+        }
+    }
+}

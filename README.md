@@ -79,6 +79,30 @@ curl -fsSL https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/inst
 
 *(Swan's compiler is implemented in Rust; Swan projects themselves contain zero Rust files.)*
 
+## Swan Toolchain Manager (`swanup`)
+
+`swanup` is the `rustup` equivalent for Swan: it installs and manages multiple Swan toolchain versions, switches the default, and supports per-project overrides via a `swan-toolchain.toml` file. It provides `swan`/`swanc` shims that delegate to the active toolchain.
+
+```bash
+# Build and install swanup (cargo)
+cargo install --path tools/swanup
+
+# Install a Swan toolchain
+swanup install 0.1.1
+swanup install latest
+
+# List, switch default, and per-project override
+swanup list
+swanup default 0.1.1
+swanup override 0.1.1   # writes swan-toolchain.toml in the current project
+
+# Then use `swan`/`swanc` as usual (shims delegate to the active toolchain)
+swan run
+swan build
+```
+
+Add `~/.swanup/bin` (or `%LOCALAPPDATA%\swanup\bin` on Windows) to your `PATH` so the `swan` and `swanc` shims are reachable.
+
 ```bash
 cargo test
 cargo build --release

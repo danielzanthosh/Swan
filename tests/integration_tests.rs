@@ -2132,3 +2132,79 @@ fn llvm_rejects_array_printing_with_clear_error() {
         .expect_err("LLVM backend must reject array literals explicitly");
     assert!(err.contains("array literals"), "got: {err}");
 }
+
+#[test]
+fn map_new_type_inference_on_assignment() {
+    let src = r#"fn main() {
+    mut m: Map<String, Int> := Map.new()
+    m = Map.new()
+    m.set("hello", 42)
+    match m.get("hello") {
+        Some(v) => print(v)
+        None => print(0)
+    }
+}"#;
+    let out = run_to_string(src).expect("Map.new assignment should typecheck and run");
+    assert_eq!(out.trim(), "42");
+}
+
+#[test]
+fn set_new_type_inference_on_assignment() {
+    let src = r#"fn main() {
+    mut s: Set<Int> := Set.new()
+    s = Set.new()
+    s.insert(1)
+    s.insert(2)
+    print(s.len())
+}"#;
+    let out = run_to_string(src).expect("Set.new assignment should typecheck and run");
+    assert_eq!(out.trim(), "2");
+}
+
+#[test]
+fn map_new_assignment_without_annotation_rejected() {
+    let src = r#"fn main() {
+    mut m := Map.new()
+    m.set("hello", 42)
+}"#;
+    let err = check_source("bad.swan", src).expect_err("Map.new without type hint should fail");
+    assert!(err.contains("cannot infer types"), "got: {err}");
+}
+
+#[test]
+fn set_new_assignment_without_annotation_rejected() {
+    let src = r#"fn main() {
+    mut s := Set.new()
+    s.insert(1)
+}"#;
+    let err = check_source("bad.swan", src).expect_err("Set.new without type hint should fail");
+    assert!(err.contains("cannot infer element type"), "got: {err}");
+}
+
+#[test]
+fn deref_assignment_through_mut_ref() {
+    let src = r#"fn main() {
+    mut a := 10
+    r2 := &mut a
+    *r2 = 20
+    print(a)
+}"#;
+    let out = run_to_string(src).expect("deref assignment should work");
+    assert_eq!(out.trim(), "20");
+}
+
+#[test]
+fn deref_assignment_map_new_inference() {
+    let src = r#"fn main() {
+    mut m: Map<String, Int> := Map.new()
+    m.set("before", 1)
+    r2 := &mut m
+    *r2 = Map.new()
+    match m.get("before") {
+        Some(_) => print(0)
+        None => print(1)
+    }
+}"#;
+    let out = run_to_string(src).expect("deref assignment with Map.new inference should work");
+    assert_eq!(out.trim(), "1");
+}

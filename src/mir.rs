@@ -31,6 +31,8 @@ pub enum MirStmt {
         source: Option<DefId>,
         span: Span,
     },
+    /// Stores the current MIR stack value through the reference held in `ptr_def` (`*ptr = value`).
+    StorePtr { ptr_def: DefId, span: Span },
     /// Consumes/moves a local variable or parameter.
     Move { def_id: DefId, span: Span },
     /// Borrows a local variable (shared or exclusive mutable).
@@ -501,6 +503,27 @@ impl<'a> MirBuilder<'a> {
                     expr: ptr_expr,
                 } = &target.kind
                 {
+                    if *op == AssignOp::Assign
+                        && let ExprKind::Var(_) = ptr_expr.kind
+                        && let Some(&ptr_def) = self.resolution.node_to_def.get(&ptr_expr.id)
+                    {
+                        self.push_stmt(
+                            bb,
+                            MirStmt::Borrow {
+                                def_id: ptr_def,
+                                kind: BorrowKind::Shared,
+                                span: ptr_expr.span,
+                            },
+                        );
+                        self.push_stmt(
+                            bb,
+                            MirStmt::StorePtr {
+                                ptr_def,
+                                span: expr.span,
+                            },
+                        );
+                        return bb;
+                    }
                     return self.lower_expr(ptr_expr, bb, false);
                 }
                 self.lower_expr(target, bb, false)

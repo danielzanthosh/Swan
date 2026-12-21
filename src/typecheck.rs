@@ -1975,8 +1975,14 @@ impl<'a> TypeChecker<'a> {
     }
 
     fn check_assign(&mut self, op: AssignOp, target: &Expr, value: &Expr, span: Span) -> TypeId {
-        let vty = self.check_expr(value);
         let tty = self.check_expr(target);
+
+        let vty = match op {
+            AssignOp::Assign if tty != self.types.error => {
+                self.check_expr_with_hint(value, Some(tty))
+            }
+            _ => self.check_expr(value),
+        };
 
         if let ExprKind::Unary {
             op: UnaryOp::Deref,

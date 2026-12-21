@@ -88,7 +88,10 @@ fn stmt_uses_def(stmt: &MirStmt) -> Vec<DefId> {
         MirStmt::Move { def_id, .. }
         | MirStmt::Borrow { def_id, .. }
         | MirStmt::Mutate { def_id, .. }
-        | MirStmt::ReturnRef { def_id, .. } => vec![*def_id],
+        | MirStmt::ReturnRef { def_id, .. }
+        | MirStmt::StorePtr {
+            ptr_def: def_id, ..
+        } => vec![*def_id],
         MirStmt::CallBorrows { borrows } => borrows.iter().map(|(d, _, _)| *d).collect(),
         MirStmt::BindRef { target_def, .. } => vec![*target_def],
         MirStmt::Drop { .. } => Vec::new(),
@@ -216,6 +219,33 @@ fn transfer_block(
                         )
                         .with_label("assignment to borrowed value occurs here")
                         .with_note(borrow_span, "borrow of value occurs here"),
+                    );
+                }
+            }
+            MirStmt::StorePtr { ptr_def, span } => {
+                if let Some((_, _, borrow_span)) =
+                    find_live_borrow(&state.borrows, live, *ptr_def, None)
+                    && let Some(ref mut bag) = diags
+                {
+                    let name = interner.resolve(resolution.def(*ptr_def).name);
+                    bag.push(
+                        Diagnostic::error(
+                            "E0506",
+                            format!("cannot assign through `{}` because it is borrowed", name),
+                            *span,
+                        )
+                        .with_label("assignment through borrowed reference occurs here")
+                        .with_note(borrow_span, "borrow of reference occurs here"),
+                    );
+                }
+                if let Some(VarState::Moved(prev_span)) = state.vars.get(ptr_def).copied()
+                    && let Some(ref mut bag) = diags
+                {
+                    let name = interner.resolve(resolution.def(*ptr_def).name);
+                    bag.push(
+                        Diagnostic::error("E0382", format!("use of moved value `{}`", name), *span)
+                            .with_label("reference used here after move")
+                            .with_note(prev_span, "reference moved here"),
                     );
                 }
             }

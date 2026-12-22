@@ -24,6 +24,8 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Run unit and integration tests
         run: cargo test
+      - name: Check swanup formatting
+        run: cargo fmt --manifest-path tools/swanup/Cargo.toml -- --check
       - name: Test swanup toolchain manager
         run: cargo test --manifest-path tools/swanup/Cargo.toml
       - name: Verify Swan CLI on examples and swan-book

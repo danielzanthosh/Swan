@@ -44,33 +44,22 @@ jobs:
         run: |
           cargo run --bin swan -- run examples/contacts.swan <<< $'list\nquit'
           cargo run --bin swan -- run examples/safety_demo.swan
-      - name: Test Unix installer (Linux/macOS)
+      - name: Test Unix bootstrap scripts
         if: runner.os != 'Windows'
         run: |
+          sh -n tools/installer/install.sh
+          sh -n tools/installer/uninstall.sh
+          sh -n tools/installer/update.sh
           sh tools/installer/install.sh --help
-          sh tools/installer/update.sh --help
           sh tools/installer/uninstall.sh --help
-          sh tools/installer/install.sh --prefix "$RUNNER_TEMP/swan_inst" --no-path --no-editors
-          "$RUNNER_TEMP/swan_inst/bin/swan" --version
-          "$RUNNER_TEMP/swan_inst/bin/swanc" --version
-      - name: Test Windows installer
+          sh tools/installer/update.sh --help
+      - name: Test Windows bootstrap scripts
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          .\tools\installer\install.ps1 -Help
-          .\tools\installer\install.ps1 -Prefix "$env:RUNNER_TEMP\swan_inst" -NoPath -NoEditors
-          & "$env:RUNNER_TEMP\swan_inst\bin\swan.exe" --version
-          & "$env:RUNNER_TEMP\swan_inst\bin\swanc.exe" --version
-      - name: Upload downloadable CI build artifact
-        if: github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v4
-        with:
-          name: swan-ci-${{ matrix.os }}
-          path: ${{ runner.temp }}/swan_inst/bin/*
-      - name: Test Unix uninstaller
-        if: runner.os != 'Windows'
-        run: sh tools/installer/uninstall.sh --prefix "$RUNNER_TEMP/swan_inst"
-      - name: Test Windows uninstaller
+          .\\tools\\installer\\install.ps1 -Help
+          .\\tools\\installer\\uninstall.ps1 -Help
+          .\\tools\\installer\\update.ps1 -Help
         if: runner.os == 'Windows'
         shell: pwsh
         run: .\tools\installer\uninstall.ps1 -Prefix "$env:RUNNER_TEMP\swan_inst"

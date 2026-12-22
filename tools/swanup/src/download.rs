@@ -125,7 +125,11 @@ fn extract_zip(bytes: &[u8], bindir: &std::path::Path, extension_dir: &std::path
 }
 
 #[cfg(not(windows))]
-fn extract_tar_gz(bytes: &[u8], bindir: &std::path::Path, extension_dir: &std::path::Path) -> Result<(), String> {
+fn extract_tar_gz(
+    bytes: &[u8],
+    bindir: &std::path::Path,
+    extension_dir: &std::path::Path,
+) -> Result<(), String> {
     let gz = flate2::read::GzDecoder::new(bytes);
     let mut archive = tar::Archive::new(gz);
     let mut found = [false; 2];
@@ -135,33 +139,34 @@ fn extract_tar_gz(bytes: &[u8], bindir: &std::path::Path, extension_dir: &std::p
         .map_err(|e| format!("invalid Swan tar archive: {e}"))?
     {
         let mut entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path().map_err(|e| e.to_string())?;
-        let name = match path.to_str() {
-            Some("swan/bin/swan") => Some((0, "swan")),
-            Some("swan/bin/swanc") => Some((1, "swanc")),
+        let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+        match path.to_str() {
+            Some("swan/bin/swan") | Some("swan/bin/swanc") => {
+                let (index, binary) = if path.ends_with("swan") {
+                    (0, "swan")
+                } else {
+                    (1, "swanc")
+                };
+                let output_path = bindir.join(binary);
+                let mut output = fs::File::create(&output_path).map_err(|e| e.to_string())?;
+                std::io::copy(&mut entry, &mut output).map_err(|e| e.to_string())?;
+                output.flush().map_err(|e| e.to_string())?;
+                found[index] = true;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mut permissions = output.metadata().map_err(|e| e.to_string())?.permissions();
+                    permissions.set_mode(0o755);
+                    output.set_permissions(permissions).map_err(|e| e.to_string())?;
+                }
+            }
             Some("swan/swan-language.vsix") => {
                 let mut output = fs::File::create(extension_dir.join("swan-language.vsix"))
                     .map_err(|e| e.to_string())?;
                 std::io::copy(&mut entry, &mut output).map_err(|e| e.to_string())?;
                 output.flush().map_err(|e| e.to_string())?;
-                None
             }
-            _ => None,
-        };
-        if let Some((index, binary)) = name {
-            let mut output = fs::File::create(bindir.join(binary)).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut output).map_err(|e| e.to_string())?;
-            output.flush().map_err(|e| e.to_string())?;
-            found[index] = true;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mut permissions = output.metadata().map_err(|e| e.to_string())?.permissions();
-                permissions.set_mode(0o755);
-                output
-                    .set_permissions(permissions)
-                    .map_err(|e| e.to_string())?;
-            }
+            _ => {}
         }
     }
 

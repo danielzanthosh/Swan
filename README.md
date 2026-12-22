@@ -39,35 +39,30 @@ swan run examples/factorial.swan
 
 ### Installing Swan
 
+The installer bootstraps the standalone `swanup` toolchain manager. `swanup` then downloads and installs the matching `swan` and `swanc` binaries. Rust and Cargo are not required.
+
 **Windows (PowerShell):**
 ```powershell
-.\tools\installer\install.ps1
-# Or remote one-liner:
 irm https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/install.ps1 | iex
 ```
 
 **Linux / macOS:**
 ```sh
-sh tools/installer/install.sh
-# Or remote one-liner:
 curl -fsSL https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/install.sh | sh
 ```
 
+Pass `-NoEditors` (PowerShell) or `--no-editors` (shell) to skip automatic VS Code extension installation.
+
 **Update Swan**
-
-Windows (PowerShell):
-```powershell
-irm https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/update.ps1 | iex
-```
-
-Linux / macOS:
 ```sh
-curl -fsSL https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/update.sh | sh
+swanup update
 ```
+
+To refresh both the `swanup` manager and the Swan toolchain, rerun the bootstrap installer.
 
 **Uninstall Swan**
 
-Windows (PowerShell):
+Windows:
 ```powershell
 irm https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/uninstall.ps1 | iex
 ```
@@ -77,37 +72,26 @@ Linux / macOS:
 curl -fsSL https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/installer/uninstall.sh | sh
 ```
 
-*(Swan's compiler is implemented in Rust; Swan projects themselves contain zero Rust files.)*
+---
 
 ## Swan Toolchain Manager (`swanup`)
 
-`swanup` is the `rustup` equivalent for Swan: it installs and manages multiple Swan toolchain versions, switches the default, and supports per-project overrides via a `swan-toolchain.toml` file. It provides `swan`/`swanc` shims that delegate to the active toolchain.
+`swanup` manages multiple Swan toolchain versions and provides the `swan` and `swanc` shims. The installer places it in `~/.swanup/bin` (Windows: `%USERPROFILE%\\.swanup\\bin`).
 
-```bash
-# Build and install swanup (cargo)
-cargo install --path tools/swanup
-
-# Install a Swan toolchain
-swanup install 0.1.1
-swanup install latest
-
-# List, switch default, and per-project override
-swanup list
-swanup default 0.1.1
-swanup override 0.1.1   # writes swan-toolchain.toml in the current project
-
-# Then use `swan`/`swanc` as usual (shims delegate to the active toolchain)
-swan run
-swan build
+```sh
+swanup install latest       # Install latest; install VS Code extension when available
+swanup install 0.1.1        # Install a specific version
+swanup update               # Update the default toolchain to latest
+swanup list                 # List installed versions
+swanup default              # Show default version
+swanup default 0.1.1        # Set default version
+swanup override 0.1.1       # Set project override in swan-toolchain.toml
+swanup override             # Show project override
+swanup run 0.1.1 --version  # Run Swan from a specific toolchain
+swanup uninstall 0.1.1      # Remove a toolchain version
 ```
 
-Add `~/.swanup/bin` (or `%LOCALAPPDATA%\swanup\bin` on Windows) to your `PATH` so the `swan` and `swanc` shims are reachable.
-
-```bash
-cargo test
-cargo build --release
-cargo install --path .
-```
+Use `--no-editors` with `install` or `update` to skip VS Code extension setup. GitHub Actions builds the VS Code `.vsix` automatically and synchronizes its version with the root `Cargo.toml`.
 
 ---
 

@@ -7,12 +7,14 @@ use std::path::PathBuf;
 use std::process::exit;
 
 #[derive(Parser)]
-#[command(name = "swanup", about = "The Swan toolchain manager", long_about = None)]
+#[command(name = "swanup", version, about = "The Swan toolchain manager", long_about = None)]
 enum Cli {
     #[command(about = "Install a Swan toolchain version (e.g. 0.1.1 or latest)")]
     Install {
         #[arg(value_name = "VERSION")]
         version: String,
+        #[arg(long, help = "Skip automatic VS Code extension installation")]
+        no_editors: bool,
     },
     #[command(about = "Uninstall a Swan toolchain version")]
     Uninstall {
@@ -41,7 +43,10 @@ enum Cli {
         args: Vec<String>,
     },
     #[command(about = "Install the latest Swan toolchain and set it as default")]
-    Update,
+    Update {
+        #[arg(long, help = "Skip automatic VS Code extension installation")]
+        no_editors: bool,
+    },
 }
 
 fn main() {
@@ -80,9 +85,10 @@ fn main() {
 
 fn dispatch(home: &PathBuf, cli: Cli) -> Result<(), String> {
     match cli {
-        Cli::Install { version } => {
+        Cli::Install { version, no_editors } => {
             let resolved = download::download_toolchain(&version)?;
             install_shims(home)?;
+            install_vscode_extension(home, &resolved, no_editors);
             set_default_if_unset(home, &resolved)?;
             println!("  [ok] Installed Swan toolchain `{resolved}`");
             if toolchain::read_default(home).as_deref() == Some(&resolved) {
@@ -177,9 +183,10 @@ fn dispatch(home: &PathBuf, cli: Cli) -> Result<(), String> {
                 None => exit(1),
             }
         }
-        Cli::Update => {
+        Cli::Update { no_editors } => {
             let resolved = download::download_toolchain("latest")?;
             install_shims(home)?;
+            install_vscode_extension(home, &resolved, no_editors);
             toolchain::set_default(home, &resolved)?;
             println!("  [ok] Updated to Swan toolchain `{resolved}` (default)");
             print_path_hint(home);
@@ -229,4 +236,26 @@ fn set_default_if_unset(home: &PathBuf, version: &str) -> Result<(), String> {
         toolchain::set_default(home, version)?;
     }
     Ok(())
+}
+
+fn install_vscode_extension(home: &std::path::Path, version: &str, no_editors: bool) {
+    if no_editors {
+        return;
+    }
+    let vsix = toolchain::toolchain_dir(home, version)
+        .join("extensions")
+        .join("swan-language.vsix");
+    if !vsix.is_file() {
+        eprintln!("warning: this release does not include the VS Code extension package");
+        return;
+    }
+    if std::process::Command::new("code")
+        .arg("--install-extension")
+        .arg(&vsix)
+        .arg("--force")
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        println!("  [ok] Installed/updated the VS Code extension");
+    }
 }

@@ -80,12 +80,14 @@ pub fn download_toolchain(version: &str) -> Result<String, String> {
 
     let td = toolchain_dir(&home, version_no_v);
     let bindir = td.join("bin");
+    let extension_dir = td.join("extensions");
     fs::create_dir_all(&bindir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&extension_dir).map_err(|e| e.to_string())?;
 
     #[cfg(windows)]
-    extract_zip(&bytes, &bindir)?;
+    extract_zip(&bytes, &bindir, &extension_dir)?;
     #[cfg(not(windows))]
-    extract_tar_gz(&bytes, &bindir)?;
+    extract_tar_gz(&bytes, &bindir, &extension_dir)?;
 
     for binary in binary_names() {
         if !bindir.join(binary).is_file() {
@@ -99,7 +101,7 @@ pub fn download_toolchain(version: &str) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn extract_zip(bytes: &[u8], bindir: &std::path::Path) -> Result<(), String> {
+fn extract_zip(bytes: &[u8], bindir: &std::path::Path, extension_dir: &std::path::Path) -> Result<(), String> {
     let cursor = std::io::Cursor::new(bytes);
     let mut archive =
         zip::ZipArchive::new(cursor).map_err(|e| format!("invalid Swan ZIP archive: {e}"))?;
@@ -113,11 +115,21 @@ fn extract_zip(bytes: &[u8], bindir: &std::path::Path) -> Result<(), String> {
         std::io::copy(&mut entry, &mut output).map_err(|e| e.to_string())?;
         output.flush().map_err(|e| e.to_string())?;
     }
+    if let Ok(mut entry) = archive.by_name("swan/swan-language.vsix") {
+        let mut output = fs::File::create(extension_dir.join("swan-language.vsix"))
+            .map_err(|e| e.to_string())?;
+        std::io::copy(&mut entry, &mut output).map_err(|e| e.to_string())?;
+        output.flush().map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
 #[cfg(not(windows))]
-fn extract_tar_gz(bytes: &[u8], bindir: &std::path::Path) -> Result<(), String> {
+fn extract_tar_gz(
+    bytes: &[u8],
+    bindir: &std::path::Path,
+    extension_dir: &std::path::Path,
+) -> Result<(), String> {
     let gz = flate2::read::GzDecoder::new(bytes);
     let mut archive = tar::Archive::new(gz);
     let mut found = [false; 2];
@@ -127,26 +139,34 @@ fn extract_tar_gz(bytes: &[u8], bindir: &std::path::Path) -> Result<(), String> 
         .map_err(|e| format!("invalid Swan tar archive: {e}"))?
     {
         let mut entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path().map_err(|e| e.to_string())?;
-        let name = match path.to_str() {
-            Some("swan/bin/swan") => Some((0, "swan")),
-            Some("swan/bin/swanc") => Some((1, "swanc")),
-            _ => None,
-        };
-        if let Some((index, binary)) = name {
-            let mut output = fs::File::create(bindir.join(binary)).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut output).map_err(|e| e.to_string())?;
-            output.flush().map_err(|e| e.to_string())?;
-            found[index] = true;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mut permissions = output.metadata().map_err(|e| e.to_string())?.permissions();
-                permissions.set_mode(0o755);
-                output
-                    .set_permissions(permissions)
-                    .map_err(|e| e.to_string())?;
+        let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+        match path.to_str() {
+            Some("swan/bin/swan") | Some("swan/bin/swanc") => {
+                let (index, binary) = if path.ends_with("swan") {
+                    (0, "swan")
+                } else {
+                    (1, "swanc")
+                };
+                let output_path = bindir.join(binary);
+                let mut output = fs::File::create(&output_path).map_err(|e| e.to_string())?;
+                std::io::copy(&mut entry, &mut output).map_err(|e| e.to_string())?;
+                output.flush().map_err(|e| e.to_string())?;
+                found[index] = true;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mut permissions = output.metadata().map_err(|e| e.to_string())?.permissions();
+                    permissions.set_mode(0o755);
+                    output.set_permissions(permissions).map_err(|e| e.to_string())?;
+                }
             }
+            Some("swan/swan-language.vsix") => {
+                let mut output = fs::File::create(extension_dir.join("swan-language.vsix"))
+                    .map_err(|e| e.to_string())?;
+                std::io::copy(&mut entry, &mut output).map_err(|e| e.to_string())?;
+                output.flush().map_err(|e| e.to_string())?;
+            }
+            _ => {}
         }
     }
 

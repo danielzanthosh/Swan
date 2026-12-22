@@ -26,7 +26,9 @@ enum Cli {
         #[arg(value_name = "VERSION")]
         version: Option<String>,
     },
-    #[command(about = "Show or set a per-directory toolchain override (writes swan-toolchain.toml)")]
+    #[command(
+        about = "Show or set a per-directory toolchain override (writes swan-toolchain.toml)"
+    )]
     Override {
         #[arg(value_name = "VERSION")]
         version: Option<String>,
@@ -107,7 +109,11 @@ fn dispatch(home: &PathBuf, cli: Cli) -> Result<(), String> {
             }
             println!("Installed Swan toolchains:");
             for v in installed {
-                let marker = if default.as_deref() == Some(&v) { " (default)" } else { "" };
+                let marker = if default.as_deref() == Some(&v) {
+                    " (default)"
+                } else {
+                    ""
+                };
                 println!("  {v}{marker}");
             }
             Ok(())
@@ -154,11 +160,7 @@ fn dispatch(home: &PathBuf, cli: Cli) -> Result<(), String> {
                     "toolchain `{tc}` is not installed; run `swanup install {tc}`"
                 ));
             }
-            let binary = home
-                .join("toolchains")
-                .join(&tc)
-                .join("bin")
-                .join("swan");
+            let binary = home.join("toolchains").join(&tc).join("bin").join("swan");
             if !binary.is_file() {
                 return Err(format!("toolchain `{tc}` is missing `swan` binary"));
             }
@@ -195,8 +197,9 @@ fn install_shims(home: &PathBuf) -> Result<(), String> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mut perms =
-                std::fs::metadata(&dst).map_err(|e| e.to_string())?.permissions();
+            let mut perms = std::fs::metadata(&dst)
+                .map_err(|e| e.to_string())?
+                .permissions();
             perms.set_mode(0o755);
             std::fs::set_permissions(&dst, perms).map_err(|e| e.to_string())?;
         }
@@ -207,7 +210,10 @@ fn install_shims(home: &PathBuf) -> Result<(), String> {
 fn print_path_hint(home: &PathBuf) {
     let bindir = toolchain::bin_dir(home);
     println!();
-    println!("Add {} to your PATH to use `swan` and `swanc`: ", bindir.display());
+    println!(
+        "Add {} to your PATH to use `swan` and `swanc`: ",
+        bindir.display()
+    );
     #[cfg(unix)]
     println!("  export PATH=\"{}:$PATH\"", bindir.display());
     #[cfg(windows)]

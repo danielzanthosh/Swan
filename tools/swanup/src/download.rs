@@ -124,7 +124,10 @@ fn extract_tar_gz(bytes: &[u8], bindir: &std::path::Path) -> Result<(), String> 
     let mut archive = tar::Archive::new(gz);
     let mut found = [false; 2];
 
-    for entry in archive.entries().map_err(|e| format!("invalid Swan tar archive: {e}"))? {
+    for entry in archive
+        .entries()
+        .map_err(|e| format!("invalid Swan tar archive: {e}"))?
+    {
         let mut entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path().map_err(|e| e.to_string())?;
         let name = match path.to_str() {
@@ -141,7 +144,10 @@ fn extract_tar_gz(bytes: &[u8], bindir: &std::path::Path) -> Result<(), String> 
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let mut permissions = output.metadata().map_err(|e| e.to_string())?.permissions();
+                let mut permissions = output
+                    .metadata()
+                    .map_err(|e| e.to_string())?
+                    .permissions();
                 permissions.set_mode(0o755);
                 output.set_permissions(permissions).map_err(|e| e.to_string())?;
             }
@@ -170,9 +176,21 @@ mod tests {
 
     #[test]
     fn release_asset_names_match_release_workflow() {
-        assert_eq!(archive_name("x86_64-unknown-linux-gnu"), "swan-linux-x86_64.tar.gz");
-        assert_eq!(archive_name("aarch64-apple-darwin"), "swan-macos-arm64.tar.gz");
-        assert_eq!(archive_name("x86_64-apple-darwin"), "swan-macos-x86_64.tar.gz");
-        assert_eq!(archive_name("x86_64-pc-windows-msvc"), "swan-windows-x86_64.zip");
+        assert_eq!(
+            archive_name("x86_64-unknown-linux-gnu"),
+            "swan-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            archive_name("aarch64-apple-darwin"),
+            "swan-macos-arm64.tar.gz"
+        );
+        assert_eq!(
+            archive_name("x86_64-apple-darwin"),
+            "swan-macos-x86_64.tar.gz"
+        );
+        assert_eq!(
+            archive_name("x86_64-pc-windows-msvc"),
+            "swan-windows-x86_64.zip"
+        );
     }
 }

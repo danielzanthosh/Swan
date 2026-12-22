@@ -43,7 +43,10 @@ pub fn read_default(home: &Path) -> Option<String> {
 }
 
 pub fn is_installed(home: &Path, version: &str) -> bool {
-    toolchain_dir(home, version).join("bin").join("swan").is_file()
+    toolchain_dir(home, version)
+        .join("bin")
+        .join("swan")
+        .is_file()
 }
 
 pub fn list_installed(home: &Path) -> Vec<String> {
@@ -127,7 +130,10 @@ fn parse_channel(path: &Path) -> Option<String> {
             continue;
         }
         if in_toolchain && t.starts_with("channel") {
-            if let Some(rest) = t.strip_prefix("channel").and_then(|r| r.trim().strip_prefix('=')) {
+            if let Some(rest) = t
+                .strip_prefix("channel")
+                .and_then(|r| r.trim().strip_prefix('='))
+            {
                 let val = rest.trim().trim_matches('"').trim_matches('\'');
                 if !val.is_empty() {
                     return Some(val.to_string());

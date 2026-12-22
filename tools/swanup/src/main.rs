@@ -160,7 +160,11 @@ fn dispatch(home: &PathBuf, cli: Cli) -> Result<(), String> {
                     "toolchain `{tc}` is not installed; run `swanup install {tc}`"
                 ));
             }
-            let binary = home.join("toolchains").join(&tc).join("bin").join("swan");
+            let binary = home
+                .join("toolchains")
+                .join(&tc)
+                .join("bin")
+                .join(toolchain::binary_file_name("swan"));
             if !binary.is_file() {
                 return Err(format!("toolchain `{tc}` is missing `swan` binary"));
             }

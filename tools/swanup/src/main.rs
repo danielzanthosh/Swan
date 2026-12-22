@@ -16,10 +16,10 @@ enum Cli {
         #[arg(long, help = "Skip automatic VS Code extension installation")]
         no_editors: bool,
     },
-    #[command(about = "Uninstall a Swan toolchain version")]
+    #[command(about = "Uninstall a Swan toolchain version, or all toolchains when VERSION is omitted")]
     Uninstall {
         #[arg(value_name = "VERSION")]
-        version: String,
+        version: Option<String>,
     },
     #[command(about = "List installed Swan toolchains")]
     List,

@@ -130,7 +130,9 @@ fn dispatch(home: &PathBuf, cli: Cli) -> Result<(), String> {
                     println!("  [ok] Removed all Swan toolchains");
                     println!("  [ok] Removed swan and swanc shims");
                     println!("  [ok] Removed the default toolchain setting");
-                    println!("      swanup itself remains installed; use the system uninstall script to remove it.");
+                    println!(
+                        "      swanup itself remains installed; use the system uninstall script to remove it."
+                    );
                 }
             }
             Ok(())
@@ -249,7 +251,8 @@ fn install_shims(home: &PathBuf) -> Result<(), String> {
 
 fn remove_if_exists(path: &std::path::Path) -> Result<(), String> {
     if path.exists() {
-        std::fs::remove_file(path).map_err(|e| format!("failed to remove {}: {e}", path.display()))?;
+        std::fs::remove_file(path)
+            .map_err(|e| format!("failed to remove {}: {e}", path.display()))?;
     }
     Ok(())
 }

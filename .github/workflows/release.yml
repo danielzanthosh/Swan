@@ -18,23 +18,49 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             archive: swan-linux-x86_64.tar.gz
+            swanup_asset: swanup-linux-x86_64
           - os: avrea-macos-latest-8-vcpu
             target: aarch64-apple-darwin
             archive: swan-macos-arm64.tar.gz
-          - os: macos-15
+            swanup_asset: swanup-macos-arm64
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             archive: swan-macos-x86_64.tar.gz
+            swanup_asset: swanup-macos-x86_64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: swan-windows-x86_64.zip
+            swanup_asset: swanup-windows-x86_64.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - name: Build release binaries
+      - name: Build Swan binaries
         run: cargo build --release --target ${{ matrix.target }}
+      - name: Build swanup bootstrap executable
+        run: cargo build --release --manifest-path tools/swanup/Cargo.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Synchronize VS Code extension version
+        shell: bash
+        run: |
+          VERSION="$(sed -n 's/^version = "\\([^"]*\\)".*/\\1/p' Cargo.toml | head -1)"
+          test -n "$VERSION"
+          node -e 'const fs=require("fs"); const p="editors/vscode/package.json"; const j=JSON.parse(fs.readFileSync(p,"utf8")); j.version=process.argv[1]; fs.writeFileSync(p, JSON.stringify(j,null,2)+"\\n");' "$VERSION"
+      - name: Package VS Code extension
+        shell: bash
+        working-directory: editors/vscode
+        run: |
+          mkdir -p ../../dist/swan
+          npx --yes @vscode/vsce package --no-dependencies --out ../../dist/swan/swan-language.vsix
+      - name: Prepare swanup release asset
+        shell: bash
+        run: |
+          cp target/release/swanup "${{ matrix.swanup_asset }}"
+          chmod +x "${{ matrix.swanup_asset }}"
       - name: Package Unix archive
         if: runner.os != 'Windows'
         run: |
@@ -42,7 +68,6 @@ jobs:
           cp "target/${{ matrix.target }}/release/swan" dist/swan/bin/
           cp "target/${{ matrix.target }}/release/swanc" dist/swan/bin/
           cp tools/installer/install.sh tools/installer/uninstall.sh dist/swan/
-          cp editors/vscode/swan-language-0.1.0.vsix dist/swan/
           tar -C dist -czf "${{ matrix.archive }}" swan
       - name: Generate SHA-256 checksums (Unix)
         if: runner.os != 'Windows'
@@ -52,18 +77,17 @@ jobs:
         run: |
           ./dist/swan/bin/swan --version
           ./dist/swan/bin/swanc --version
-          printf 'fn main() {\n    print("hello from packaged binary")\n}\n' > /tmp/hello.swan
+          printf 'fn main() {\\n    print("hello from packaged binary")\\n}\\n' > /tmp/hello.swan
           ./dist/swan/bin/swan run /tmp/hello.swan
       - name: Package Windows archive
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist\swan\bin | Out-Null
-          Copy-Item "target\${{ matrix.target }}\release\swan.exe" dist\swan\bin\
-          Copy-Item "target\${{ matrix.target }}\release\swanc.exe" dist\swan\bin\
-          Copy-Item tools\installer\install.ps1, tools\installer\uninstall.ps1 dist\swan\
-          Copy-Item editors\vscode\swan-language-0.1.0.vsix dist\swan\
-          Compress-Archive -Path dist\swan -DestinationPath "${{ matrix.archive }}" -Force
+          New-Item -ItemType Directory -Force -Path dist\\swan\\bin | Out-Null
+          Copy-Item "target\\${{ matrix.target }}\\release\\swan.exe" dist\\swan\\bin\\
+          Copy-Item "target\\${{ matrix.target }}\\release\\swanc.exe" dist\\swan\\bin\\
+          Copy-Item dist\\swan\\swan-language.vsix dist\\swan\\
+          Compress-Archive -Path dist\\swan -DestinationPath "${{ matrix.archive }}" -Force
       - name: Generate SHA-256 checksums (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -72,10 +96,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & dist\swan\bin\swan.exe --version
-          & dist\swan\bin\swanc.exe --version
-          'fn main() { print("hello from packaged binary") }' | Out-File -FilePath $env:TEMP\hello.swan -Encoding utf8NoBOM
-          & dist\swan\bin\swan.exe run $env:TEMP\hello.swan
+          & dist\\swan\\bin\\swan.exe --version
+          & dist\\swan\\bin\\swanc.exe --version
+          'fn main() { print("hello from packaged binary") }' | Out-File -FilePath $env:TEMP\\hello.swan -Encoding utf8NoBOM
+          & dist\\swan\\bin\\swan.exe run $env:TEMP\\hello.swan
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.archive }}
@@ -84,6 +108,10 @@ jobs:
         with:
           name: ${{ matrix.archive }}-checksums
           path: ${{ matrix.archive }}.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.swanup_asset }}
+          path: ${{ matrix.swanup_asset }}
 
   publish-release:
     needs: build-release

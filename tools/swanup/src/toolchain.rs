@@ -42,11 +42,35 @@ pub fn read_default(home: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+pub fn binary_file_name(binary: &str) -> String {
+    if cfg!(windows) {
+        format!("{binary}.exe")
+    } else {
+        binary.to_string()
+    }
+}
+
 pub fn is_installed(home: &Path, version: &str) -> bool {
     toolchain_dir(home, version)
         .join("bin")
-        .join("swan")
+        .join(binary_file_name("swan"))
         .is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::binary_file_name;
+
+    #[test]
+    fn binary_file_name_matches_host_platform() {
+        if cfg!(windows) {
+            assert_eq!(binary_file_name("swan"), "swan.exe");
+            assert_eq!(binary_file_name("swanc"), "swanc.exe");
+        } else {
+            assert_eq!(binary_file_name("swan"), "swan");
+            assert_eq!(binary_file_name("swanc"), "swanc");
+        }
+    }
 }
 
 pub fn list_installed(home: &Path) -> Vec<String> {

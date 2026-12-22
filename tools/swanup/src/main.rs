@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::exit;
 
 #[derive(Parser)]
-#[command(name = "swanup", about = "The Swan toolchain manager", long_about = None)]
+#[command(name = "swanup", version, about = "The Swan toolchain manager", long_about = None)]
 enum Cli {
     #[command(about = "Install a Swan toolchain version (e.g. 0.1.1 or latest)")]
     Install {

@@ -1,47 +1,46 @@
 #!/usr/bin/env sh
 set -eu
 
-PREFIX="${SWAN_HOME:-$HOME/.swan}"
+SWANUP_HOME="${SWANUP_HOME:-$HOME/.swanup}"
 NO_PATH=0
 NO_EDITORS=0
-REPO_ROOT=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --prefix)
-            PREFIX="$2"
+            [ "$#" -ge 2 ] || { echo "error: --prefix requires a directory" >&2; exit 2; }
+            SWANUP_HOME="$2"
             shift 2
             ;;
-        --no-path)
-            NO_PATH=1
-            shift
-            ;;
-        --no-editors)
-            NO_EDITORS=1
-            shift
-            ;;
+        --no-path) NO_PATH=1; shift ;;
+        --no-editors) NO_EDITORS=1; shift ;;
         -h|--help)
             cat <<'EOF'
-Swan Programming Language Installer (Linux / macOS)
+Swan bootstrap installer (Linux / macOS)
 
-Usage:
-  ./install.sh [--prefix <dir>] [--no-path] [--no-editors] [-h|--help]
+Usage: install.sh [--prefix <dir>] [--no-path] [--no-editors]
 
+Downloads the standalone swanup manager, then runs: swanup install latest.
 Options:
-  --prefix <dir>   Install directory (default: ~/.swan)
-  --no-path        Do not update shell profile PATH
-  --no-editors     Skip VS Code / Zed extension setup
+  --prefix <dir>  swanup home directory (default: ~/.swanup)
+  --no-path       Do not add swanup/bin to shell profiles
+  --no-editors    Skip automatic VS Code extension installation
 EOF
             exit 0
             ;;
-        *)
-            echo "Unknown option: $1" >&2
-            exit 1
-            ;;
+        *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
 
-echo ""
+command -v curl >/dev/null 2>&1 || { echo "error: curl is required" >&2; exit 1; }
+OS_NAME="$(uname -s)"
+ARCH_NAME="$(uname -m)"
+case "$OS_NAME:$ARCH_NAME" in
+    Linux:x86_64) ASSET="swanup-linux-x86_64" ;;
+    Darwin:arm64|Darwin:aarch64) ASSET="swanup-macos-arm64" ;;
+    Darwin:x86_64) ASSET="swanup-macos-x86_64" ;;
+    *) echo "error: unsupported platform $OS_NAME/$ARCH_NAME" >&2; exit 1 ;;
+esac
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 TMP_CLONE=""
@@ -63,115 +62,34 @@ echo "  Swan Programming Language Installer (v$SWAN_VERSION)"
 echo "  Write at the level you think. Control at the level you need."
 echo ""
 
-BIN_DIR="$PREFIX/bin"
+BIN_DIR="$SWANUP_HOME/bin"
 mkdir -p "$BIN_DIR"
+TMP_FILE="$(mktemp)"
+trap 'rm -f "$TMP_FILE"' EXIT HUP INT TERM
+URL="https://github.com/danielzanthosh/Swan/releases/latest/download/$ASSET"
 
-if [ -z "$REPO_ROOT" ] && command -v curl >/dev/null 2>&1; then
-    OS_NAME="$(uname -s)"
-    ARCH_NAME="$(uname -m)"
-    ARCHIVE=""
-    case "$OS_NAME:$ARCH_NAME" in
-        Linux:x86_64) ARCHIVE="swan-linux-x86_64.tar.gz" ;;
-        Darwin:arm64) ARCHIVE="swan-macos-arm64.tar.gz" ;;
-        Darwin:x86_64) ARCHIVE="swan-macos-x86_64.tar.gz" ;;
-    esac
-    if [ -n "$ARCHIVE" ]; then
-        TMP_DL="$(mktemp -d)"
-        URL="https://github.com/danielzanthosh/Swan/releases/latest/download/$ARCHIVE"
-        echo "==> Downloading prebuilt Swan release ($ARCHIVE)..."
-        if curl -fsSL "$URL" -o "$TMP_DL/$ARCHIVE"; then
-            tar -xzf "$TMP_DL/$ARCHIVE" -C "$TMP_DL"
-            cp "$TMP_DL/swan/bin/swan" "$BIN_DIR/swan"
-            cp "$TMP_DL/swan/bin/swanc" "$BIN_DIR/swanc"
-            chmod +x "$BIN_DIR/swan" "$BIN_DIR/swanc"
-            INSTALLED_PREBUILT=1
-            echo "  [ok] Downloaded prebuilt swan and swanc"
-        else
-            echo "  [!]  Prebuilt release not available yet; falling back to building from source."
-        fi
-    fi
-fi
-
-if [ "$INSTALLED_PREBUILT" -eq 0 ]; then
-    if ! command -v cargo >/dev/null 2>&1; then
-        echo "error: Rust/Cargo is required to build Swan from source." >&2
-        echo "Install Rust from https://rustup.rs/ and re-run this installer." >&2
-        exit 1
-    fi
-    if [ -z "$REPO_ROOT" ]; then
-        if ! command -v git >/dev/null 2>&1; then
-            echo "error: git is required when running outside a local Swan checkout." >&2
-            exit 1
-        fi
-        TMP_CLONE="$(mktemp -d)"
-        echo "==> Cloning Swan repository..."
-        git clone --depth 1 https://github.com/danielzanthosh/Swan.git "$TMP_CLONE" >/dev/null
-        REPO_ROOT="$TMP_CLONE"
-    fi
-fi
-
-cleanup() {
-    if [ -n "$TMP_CLONE" ] && [ -d "$TMP_CLONE" ]; then
-        rm -rf "$TMP_CLONE"
-    fi
-    if [ -n "$TMP_DL" ] && [ -d "$TMP_DL" ]; then
-        rm -rf "$TMP_DL"
-    fi
-}
-trap cleanup EXIT
-
-if [ "$INSTALLED_PREBUILT" -eq 0 ]; then
-    echo "==> Building and installing swan and swanc to $BIN_DIR..."
-    cargo install --path "$REPO_ROOT" --root "$PREFIX" --force
-    echo "  [ok] Installed swan and swanc"
-fi
+echo "==> Downloading swanup ($ASSET)..."
+curl -fL --retry 3 "$URL" -o "$TMP_FILE"
+install -m 755 "$TMP_FILE" "$BIN_DIR/swanup"
 
 if [ "$NO_PATH" -eq 0 ]; then
     PATH_LINE="export PATH=\"$BIN_DIR:\$PATH\""
     for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
-        if [ -f "$rc" ]; then
-            if ! grep -Fq "$BIN_DIR" "$rc"; then
-                printf '\n%s\n' "$PATH_LINE" >> "$rc"
-                echo "  [ok] Added $BIN_DIR to $rc"
-            fi
+        if [ -f "$rc" ] && ! grep -Fq "$BIN_DIR" "$rc"; then
+            printf '\n%s\n' "$PATH_LINE" >> "$rc"
+            echo "  [ok] Added $BIN_DIR to $rc"
         fi
     done
 fi
 
-echo "==> Checking native C11 toolchain..."
-if command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1; then
-    echo "  [ok] Found native C compiler"
+export SWANUP_HOME
+export PATH="$BIN_DIR:$PATH"
+echo "==> Installing the latest Swan toolchain..."
+if [ "$NO_EDITORS" -eq 1 ]; then
+    "$BIN_DIR/swanup" install latest --no-editors
 else
-    echo "  [!]  No C compiler (cc/gcc/clang) found; install one for native \`swan build\`."
-fi
-
-if [ "$NO_EDITORS" -eq 0 ]; then
-    VSIX_PATH="$REPO_ROOT/editors/vscode/swan-language-0.1.0.vsix"
-    if command -v code >/dev/null 2>&1 && [ -f "$VSIX_PATH" ]; then
-        code --install-extension "$VSIX_PATH" --force >/dev/null 2>&1 || true
-        echo "  [ok] Installed VS Code Swan extension"
-    fi
-
-    ZED_SRC="$REPO_ROOT/editors/zed"
-    if [ -d "$ZED_SRC" ]; then
-        for zed_root in \
-            "$HOME/.local/share/zed/extensions/installed" \
-            "$HOME/Library/Application Support/Zed/extensions/installed"
-        do
-            if [ -d "$zed_root" ]; then
-                zed_dst="$zed_root/swan"
-                if [ ! -e "$zed_dst" ]; then
-                    ln -s "$ZED_SRC" "$zed_dst" 2>/dev/null || true
-                    echo "  [ok] Linked Zed Swan extension ($zed_dst)"
-                else
-                    echo "  [ok] Zed Swan extension already present at $zed_dst"
-                fi
-            fi
-        done
-    fi
+    "$BIN_DIR/swanup" install latest
 fi
 
 echo ""
-echo "  Swan installed successfully!"
-echo "  Restart your shell (or run: export PATH=\"$BIN_DIR:\$PATH\") and verify with: swan --version"
-echo ""
+echo "Swan installed. Open a new terminal, then run: swan --version"

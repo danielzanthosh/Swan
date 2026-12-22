@@ -7,7 +7,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Prefix = "$env:LOCALAPPDATA\swan",
+    [string]$Prefix = (Join-Path $HOME ".swanup"),
     [switch]$NoPath,
     [switch]$NoEditors,
     [switch]$Help

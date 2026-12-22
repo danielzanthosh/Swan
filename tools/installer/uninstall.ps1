@@ -1,23 +1,21 @@
-<#
-.SYNOPSIS
-    Uninstaller for the Swan Programming Language on Windows.
-#>
 [CmdletBinding()]
-param(
-    [string]$Prefix = "$env:LOCALAPPDATA\swan"
-)
+param([string]$Prefix = (Join-Path $HOME ".swanup"), [switch]$Help)
 
 $ErrorActionPreference = "Stop"
-$BinDir = Join-Path $Prefix "bin"
+if ($Help) {
+    Write-Host "Usage: uninstall.ps1 [-Prefix <dir>] [-Help]"
+    Write-Host "Removes swanup, all installed Swan toolchains, and its PATH entry."
+    exit 0
+}
 
+$BinDir = Join-Path $Prefix "bin"
 if (Test-Path -LiteralPath $Prefix) {
     Remove-Item -LiteralPath $Prefix -Recurse -Force
-    Write-Host "Removed Swan installation: $Prefix" -ForegroundColor Green
+    Write-Host "Removed Swan toolchains and swanup: $Prefix" -ForegroundColor Green
 } else {
     Write-Host "No Swan installation found at $Prefix"
 }
 
-# Remove only the Swan install directory from the user's PATH.
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($UserPath) {
     $Entries = @($UserPath -split ";" | Where-Object {
@@ -30,15 +28,4 @@ if ($UserPath) {
 if (Get-Command code -ErrorAction SilentlyContinue) {
     code --uninstall-extension swan-lang.swan-language 2>$null | Out-Null
 }
-
-# Remove the Zed extension only when it is a junction/symlink created by the installer.
-$ZedLink = Join-Path $env:LOCALAPPDATA "Zed\extensions\installed\swan"
-if (Test-Path -LiteralPath $ZedLink) {
-    $Item = Get-Item -LiteralPath $ZedLink -Force
-    if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-        Remove-Item -LiteralPath $ZedLink -Force
-        Write-Host "Removed Swan Zed extension link"
-    }
-}
-
 Write-Host "Swan uninstall complete." -ForegroundColor Green

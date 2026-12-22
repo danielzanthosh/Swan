@@ -101,7 +101,11 @@ pub fn download_toolchain(version: &str) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn extract_zip(bytes: &[u8], bindir: &std::path::Path, extension_dir: &std::path::Path) -> Result<(), String> {
+fn extract_zip(
+    bytes: &[u8],
+    bindir: &std::path::Path,
+    extension_dir: &std::path::Path,
+) -> Result<(), String> {
     let cursor = std::io::Cursor::new(bytes);
     let mut archive =
         zip::ZipArchive::new(cursor).map_err(|e| format!("invalid Swan ZIP archive: {e}"))?;
@@ -155,9 +159,12 @@ fn extract_tar_gz(
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
-                    let mut permissions = output.metadata().map_err(|e| e.to_string())?.permissions();
+                    let mut permissions =
+                        output.metadata().map_err(|e| e.to_string())?.permissions();
                     permissions.set_mode(0o755);
-                    output.set_permissions(permissions).map_err(|e| e.to_string())?;
+                    output
+                        .set_permissions(permissions)
+                        .map_err(|e| e.to_string())?;
                 }
             }
             Some("swan/swan-language.vsix") => {

@@ -85,7 +85,10 @@ fn main() {
 
 fn dispatch(home: &PathBuf, cli: Cli) -> Result<(), String> {
     match cli {
-        Cli::Install { version, no_editors } => {
+        Cli::Install {
+            version,
+            no_editors,
+        } => {
             let resolved = download::download_toolchain(&version)?;
             install_shims(home)?;
             install_vscode_extension(home, &resolved, no_editors);

@@ -180,6 +180,13 @@ pub fn render_markdown(md: String) -> String {
             }
             item := render_inline(strip_prefix(trimmed, "- "))
             chunks.push("<li>\(item)</li>\n")
+        } else if strings.starts_with(trimmed, "> ") {
+            if in_list {
+                chunks.push("</ul>\n")
+                in_list = false
+            }
+            q := render_inline(strip_prefix(trimmed, "> "))
+            chunks.push("<blockquote><p>\(q)</p></blockquote>\n")
         } else {
             if in_list {
                 chunks.push("</ul>\n")

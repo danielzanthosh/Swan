@@ -5,7 +5,6 @@ use std::io::Write;
 pub fn current_target() -> Result<String, String> {
     let target = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
-        ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
         ("macos", "aarch64") => "aarch64-apple-darwin",
         ("macos", "x86_64") => "x86_64-apple-darwin",
         ("windows", "x86_64") => "x86_64-pc-windows-msvc",
@@ -51,7 +50,6 @@ fn archive_name(target: &str) -> String {
     } else {
         match target {
             "x86_64-unknown-linux-gnu" => "swan-linux-x86_64.tar.gz",
-            "aarch64-unknown-linux-gnu" => "swan-linux-arm64.tar.gz",
             "aarch64-apple-darwin" => "swan-macos-arm64.tar.gz",
             "x86_64-apple-darwin" => "swan-macos-x86_64.tar.gz",
             _ => return format!("swan-{target}.tar.gz"),

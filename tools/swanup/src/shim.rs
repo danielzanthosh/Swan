@@ -8,7 +8,7 @@ pub fn run(binary: &str) -> Result<i32, String> {
         .join("toolchains")
         .join(&toolchain_ver)
         .join("bin")
-        .join(binary);
+        .join(toolchain::binary_file_name(binary));
     if !tb.is_file() {
         return Err(format!(
             "toolchain `{toolchain_ver}` is missing `{binary}` binary (run `swanup install {toolchain_ver}`)"

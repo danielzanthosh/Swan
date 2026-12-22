@@ -47,6 +47,7 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 TMP_CLONE=""
 TMP_DL=""
 INSTALLED_PREBUILT=0
+VSIX_PATH=""
 
 if [ -f "$SCRIPT_DIR/../../Cargo.toml" ] && [ -f "$SCRIPT_DIR/../../src/bin/swanc.rs" ]; then
     REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)"
@@ -85,6 +86,7 @@ if [ -z "$REPO_ROOT" ] && command -v curl >/dev/null 2>&1; then
             cp "$TMP_DL/swan/bin/swanc" "$BIN_DIR/swanc"
             chmod +x "$BIN_DIR/swan" "$BIN_DIR/swanc"
             INSTALLED_PREBUILT=1
+            VSIX_PATH="$TMP_DL/swan/swan-language-0.1.0.vsix"
             echo "  [ok] Downloaded prebuilt swan and swanc"
         else
             echo "  [!]  Prebuilt release not available yet; falling back to building from source."
@@ -124,6 +126,7 @@ if [ "$INSTALLED_PREBUILT" -eq 0 ]; then
     echo "==> Building and installing swan and swanc to $BIN_DIR..."
     cargo install --path "$REPO_ROOT" --root "$PREFIX" --force
     echo "  [ok] Installed swan and swanc"
+    VSIX_PATH="$REPO_ROOT/editors/vscode/swan-language-0.1.0.vsix"
 fi
 
 if [ "$NO_PATH" -eq 0 ]; then
@@ -146,7 +149,9 @@ else
 fi
 
 if [ "$NO_EDITORS" -eq 0 ]; then
-    VSIX_PATH="$REPO_ROOT/editors/vscode/swan-language-0.1.0.vsix"
+    if [ -z "$VSIX_PATH" ] && [ -n "$REPO_ROOT" ]; then
+        VSIX_PATH="$REPO_ROOT/editors/vscode/swan-language-0.1.0.vsix"
+    fi
     if command -v code >/dev/null 2>&1 && [ -f "$VSIX_PATH" ]; then
         code --install-extension "$VSIX_PATH" --force >/dev/null 2>&1 || true
         echo "  [ok] Installed VS Code Swan extension"

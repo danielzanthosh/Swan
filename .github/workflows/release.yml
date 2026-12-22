@@ -85,10 +85,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist\\swan\\bin | Out-Null
-          Copy-Item "target\\${{ matrix.target }}\\release\\swan.exe" dist\\swan\\bin\\
-          Copy-Item "target\\${{ matrix.target }}\\release\\swanc.exe" dist\\swan\\bin\\
-          Compress-Archive -Path dist\\swan -DestinationPath "${{ matrix.archive }}" -Force
+          New-Item -ItemType Directory -Force -Path dist\swan\bin | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\swan.exe" dist\swan\bin\
+          Copy-Item "target\${{ matrix.target }}\release\swanc.exe" dist\swan\bin\
+          Compress-Archive -Path dist\swan -DestinationPath "${{ matrix.archive }}" -Force
       - name: Generate SHA-256 checksums (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -97,10 +97,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & dist\\swan\\bin\\swan.exe --version
-          & dist\\swan\\bin\\swanc.exe --version
-          'fn main() { print("hello from packaged binary") }' | Out-File -FilePath $env:TEMP\\hello.swan -Encoding utf8NoBOM
-          & dist\\swan\\bin\\swan.exe run $env:TEMP\\hello.swan
+          & dist\swan\bin\swan.exe --version
+          & dist\swan\bin\swanc.exe --version
+          'fn main() { print("hello from packaged binary") }' | Out-File -FilePath $env:TEMP\hello.swan -Encoding utf8NoBOM
+          & dist\swan\bin\swan.exe run $env:TEMP\hello.swan
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.archive }}

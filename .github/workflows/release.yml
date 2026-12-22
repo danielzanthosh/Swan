@@ -15,16 +15,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: avrea-ubuntu-latest-2-vcpu
+          - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             archive: swan-linux-x86_64.tar.gz
-          - os: macos-15
+          - os: avrea-macos-latest-8-vcpu
             target: aarch64-apple-darwin
             archive: swan-macos-arm64.tar.gz
-          - os: avrea-macos-latest-8-vcpu
+          - os: macos-15
             target: x86_64-apple-darwin
             archive: swan-macos-x86_64.tar.gz
-          - os: avrea-windows-latest-2-vcpu
+          - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: swan-windows-x86_64.zip
     runs-on: ${{ matrix.os }}
@@ -87,7 +87,7 @@ jobs:
 
   publish-release:
     needs: build-release
-    runs-on: avrea-ubuntu-latest-2-vcpu
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:

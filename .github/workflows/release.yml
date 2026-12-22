@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            cp tools/swanup/tools/swanup/target/release/swanup.exe "${{ matrix.swanup_asset }}"
+            cp tools/swanup/target/release/swanup.exe "${{ matrix.swanup_asset }}"
           else
             cp tools/swanup/target/release/swanup "${{ matrix.swanup_asset }}"
             chmod +x "${{ matrix.swanup_asset }}"
@@ -79,7 +79,7 @@ jobs:
         run: |
           ./dist/swan/bin/swan --version
           ./dist/swan/bin/swanc --version
-          printf 'fn main() {\\n    print("hello from packaged binary")\\n}\\n' > /tmp/hello.swan
+          printf 'fn main() {\n    print("hello from packaged binary")\n}\n' > /tmp/hello.swan
           ./dist/swan/bin/swan run /tmp/hello.swan
       - name: Package Windows archive
         if: runner.os == 'Windows'

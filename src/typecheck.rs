@@ -233,8 +233,10 @@ impl<'a> TypeChecker<'a> {
             StdType::Int => self.types.int,
             StdType::Float => self.types.float,
             StdType::Bool => self.types.bool,
+            StdType::Char => self.types.char,
             StdType::String => self.types.string,
             StdType::Unit => self.types.unit,
+            StdType::Never => self.types.never,
             StdType::ArrayString => self.types.alloc(Type::Array(self.types.string)),
             StdType::OptionInt => {
                 let base = self.resolution.option_def.expect("prelude Option");

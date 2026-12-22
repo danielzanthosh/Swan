@@ -280,7 +280,6 @@ impl<'a> TypeChecker<'a> {
                     args: vec![self.types.unit, self.types.string],
                 })
             }
-            StdType::Never => self.types.never,
             StdType::FnVoidToInt => self.types.alloc(Type::Function {
                 params: Vec::new(),
                 ret: self.types.int,

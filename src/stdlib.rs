@@ -17,7 +17,6 @@ pub enum StdType {
     ResultString,
     ResultUnit,
     FnVoidToInt,
-    Never,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -907,7 +906,6 @@ pub fn symbol_for_std_type(st: StdType) -> Symbol {
         StdType::ResultString => Symbol(11),
         StdType::ResultUnit => Symbol(12),
         StdType::FnVoidToInt => Symbol(13),
-        StdType::Never => Symbol(14),
     }
 }
 

@@ -28,6 +28,8 @@ jobs:
         run: cargo fmt --manifest-path tools/swanup/Cargo.toml -- --check
       - name: Test swanup toolchain manager
         run: cargo test --manifest-path tools/swanup/Cargo.toml
+      - name: Check swanup CLI
+        run: cargo run --manifest-path tools/swanup/Cargo.toml -- --help
       - name: Verify Swan CLI on examples and swan-book
         run: |
           cargo run --bin swan -- check examples/factorial.swan
@@ -57,9 +59,6 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          .\\tools\\installer\\install.ps1 -Help
-          .\\tools\\installer\\uninstall.ps1 -Help
-          .\\tools\\installer\\update.ps1 -Help
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: .\tools\installer\uninstall.ps1 -Prefix "$env:RUNNER_TEMP\swan_inst"
+          .\tools\installer\install.ps1 -Help
+          .\tools\installer\uninstall.ps1 -Help
+          .\tools\installer\update.ps1 -Help

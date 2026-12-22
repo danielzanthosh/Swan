@@ -233,6 +233,7 @@ impl<'a> TypeChecker<'a> {
             StdType::Int => self.types.int,
             StdType::Float => self.types.float,
             StdType::Bool => self.types.bool,
+            StdType::Char => self.types.char,
             StdType::String => self.types.string,
             StdType::Unit => self.types.unit,
             StdType::ArrayString => self.types.alloc(Type::Array(self.types.string)),
@@ -278,6 +279,7 @@ impl<'a> TypeChecker<'a> {
                     args: vec![self.types.unit, self.types.string],
                 })
             }
+            StdType::Never => self.types.never,
             StdType::FnVoidToInt => self.types.alloc(Type::Function {
                 params: Vec::new(),
                 ret: self.types.int,

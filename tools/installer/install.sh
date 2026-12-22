@@ -54,9 +54,9 @@ elif [ -f "./Cargo.toml" ] && [ -f "./src/bin/swanc.rs" ]; then
     REPO_ROOT="$(pwd)"
 fi
 
-SWAN_VERSION="0.1.1"
+SWAN_VERSION="0.1.2"
 if [ -n "$REPO_ROOT" ] && [ -f "$REPO_ROOT/Cargo.toml" ]; then
-    SWAN_VERSION="$(grep '^version' "$REPO_ROOT/Cargo.toml" | head -1 | sed 's/.*= *"\(.*\)".*/\1/' || echo "0.1.1")"
+    SWAN_VERSION="$(grep '^version' "$REPO_ROOT/Cargo.toml" | head -1 | sed 's/.*= *"\(.*\)".*/\1/' || echo "0.1.2")"
 fi
 
 echo "  Swan Programming Language Installer (v$SWAN_VERSION)"

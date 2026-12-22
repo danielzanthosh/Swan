@@ -58,9 +58,9 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            cp target/release/swanup.exe "${{ matrix.swanup_asset }}"
+            cp tools/swanup/tools/swanup/target/release/swanup.exe "${{ matrix.swanup_asset }}"
           else
-            cp target/release/swanup "${{ matrix.swanup_asset }}"
+            cp tools/swanup/target/release/swanup "${{ matrix.swanup_asset }}"
             chmod +x "${{ matrix.swanup_asset }}"
           fi
       - name: Package Unix archive

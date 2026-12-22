@@ -16,10 +16,12 @@ enum Cli {
         #[arg(long, help = "Skip automatic VS Code extension installation")]
         no_editors: bool,
     },
-    #[command(about = "Uninstall a Swan toolchain version")]
+    #[command(
+        about = "Uninstall a Swan toolchain version, or all toolchains when VERSION is omitted"
+    )]
     Uninstall {
         #[arg(value_name = "VERSION")]
-        version: String,
+        version: Option<String>,
     },
     #[command(about = "List installed Swan toolchains")]
     List,
@@ -101,12 +103,40 @@ fn dispatch(home: &PathBuf, cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Cli::Uninstall { version } => {
-            let td = toolchain::toolchain_dir(home, &version);
-            if !td.is_dir() {
-                return Err(format!("toolchain `{version}` is not installed"));
+            match version {
+                Some(version) => {
+                    let td = toolchain::toolchain_dir(home, &version);
+                    if !td.is_dir() {
+                        return Err(format!("toolchain `{version}` is not installed"));
+                    }
+                    std::fs::remove_dir_all(&td).map_err(|e| e.to_string())?;
+                    if toolchain::read_default(home).as_deref() == Some(&version) {
+                        remove_if_exists(&toolchain::default_file(home))?;
+                        println!("  [ok] Removed `{version}` as the default toolchain");
+                    }
+                    println!("  [ok] Uninstalled Swan toolchain `{version}`");
+                    if toolchain::list_installed(home).is_empty() {
+                        remove_shims(home)?;
+                        uninstall_vscode_extension();
+                        println!("  [ok] Removed swan and swanc shims (no toolchains remain)");
+                    }
+                }
+                None => {
+                    let toolchains = toolchain::toolchains_dir(home);
+                    if toolchains.exists() {
+                        std::fs::remove_dir_all(&toolchains).map_err(|e| e.to_string())?;
+                    }
+                    remove_if_exists(&toolchain::default_file(home))?;
+                    remove_shims(home)?;
+                    uninstall_vscode_extension();
+                    println!("  [ok] Removed all Swan toolchains");
+                    println!("  [ok] Removed swan and swanc shims");
+                    println!("  [ok] Removed the default toolchain setting");
+                    println!(
+                        "      swanup itself remains installed; use the system uninstall script to remove it."
+                    );
+                }
             }
-            std::fs::remove_dir_all(&td).map_err(|e| e.to_string())?;
-            println!("  [ok] Uninstalled Swan toolchain `{version}`");
             Ok(())
         }
         Cli::List => {
@@ -219,6 +249,33 @@ fn install_shims(home: &PathBuf) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn remove_if_exists(path: &std::path::Path) -> Result<(), String> {
+    if path.exists() {
+        std::fs::remove_file(path)
+            .map_err(|e| format!("failed to remove {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn remove_shims(home: &PathBuf) -> Result<(), String> {
+    let bindir = toolchain::bin_dir(home);
+    for name in ["swan", "swanc"] {
+        let path = bindir.join(toolchain::binary_file_name(name));
+        remove_if_exists(&path)?;
+    }
+    Ok(())
+}
+
+fn uninstall_vscode_extension() {
+    if std::process::Command::new("code")
+        .args(["--uninstall-extension", "swan-lang.swan-language"])
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        println!("  [ok] Uninstalled the VS Code extension");
+    }
 }
 
 fn print_path_hint(home: &PathBuf) {

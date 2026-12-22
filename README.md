@@ -88,7 +88,8 @@ swanup default 0.1.1        # Set default version
 swanup override 0.1.1       # Set project override in swan-toolchain.toml
 swanup override             # Show project override
 swanup run 0.1.1 --version  # Run Swan from a specific toolchain
-swanup uninstall 0.1.1      # Remove a toolchain version
+swanup uninstall 0.1.1      # Remove one toolchain version
+swanup uninstall            # Remove all toolchains, swan/swanc shims, and VS Code extension
 ```
 
 Use `--no-editors` with `install` or `update` to skip VS Code extension setup. GitHub Actions builds the VS Code `.vsix` automatically and synchronizes its version with the root `Cargo.toml`.

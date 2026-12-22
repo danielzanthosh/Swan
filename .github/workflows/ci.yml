@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [avrea-ubuntu-latest-2-vcpu, avrea-windows-latest-2-vcpu, avrea-macos-latest-8-vcpu]
+        os: [ubuntu-latest, windows-latest, avrea-macos-latest-8-vcpu]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

@@ -2,12 +2,12 @@
 
 > **Write at the level you think. Control at the level you need.**
 
-**Version:** `0.1.1` (Pre-Alpha)  
+**Version:** `0.1.2` (Pre-Alpha)  
 **Execution Model:** Supports both a **tree-walking interpreter** (`swan run`) and **native executable compilation** (`swan build` / `swanc`, emitting C11 compiled via system `gcc`/`clang`/`cc` to standalone `.exe`/ELF binaries with `-g` debug info in debug builds and `-O2` in release builds), plus textual LLVM IR emission (`swanc --emit llvm-ir`).
 
 ---
 
-## Implemented Features (`0.1.1`)
+## Implemented Features (`0.1.2`)
 
 - **Types & Bindings**: `Int` (`i64`), `Float` (`f64`), `Bool`, `Char`, `String` (with `\(...)` interpolation and `+` concatenation), `Unit`, `:=` immutable bindings, `mut` mutable bindings, `_ :=` wildcard discards, tuple destructuring `(a, b) := ...`, local type inference (including `mut xs: [T] := []`), explicit `as` casts, `.to_float()` / `.to_int()` / `.to_string()`, and `.parse_int()` / `.parse_float()`.
 - **Control Flow**: `if`/`else` expressions, `if let`, `while`, `loop`, `for ... in` (over ranges `..` / `..=`, arrays, and sets), `return`, `break`, `continue`, `unsafe { ... }`, `async { ... }` / `await`.
@@ -80,15 +80,15 @@ curl -fsSL https://raw.githubusercontent.com/danielzanthosh/Swan/main/tools/inst
 
 ```sh
 swanup install latest       # Install latest; install VS Code extension when available
-swanup install 0.1.1        # Install a specific version
+swanup install 0.1.2        # Install a specific version
 swanup update               # Update the default toolchain to latest
 swanup list                 # List installed versions
 swanup default              # Show default version
-swanup default 0.1.1        # Set default version
-swanup override 0.1.1       # Set project override in swan-toolchain.toml
+swanup default 0.1.2        # Set default version
+swanup override 0.1.2       # Set project override in swan-toolchain.toml
 swanup override             # Show project override
-swanup run 0.1.1 --version  # Run Swan from a specific toolchain
-swanup uninstall 0.1.1      # Remove one toolchain version
+swanup run 0.1.2 --version  # Run Swan from a specific toolchain
+swanup uninstall 0.1.2      # Remove one toolchain version
 swanup uninstall            # Remove all toolchains, swan/swanc shims, and VS Code extension
 ```
 

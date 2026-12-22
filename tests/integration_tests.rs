@@ -2208,3 +2208,16 @@ fn deref_assignment_map_new_inference() {
     let out = run_to_string(src).expect("deref assignment with Map.new inference should work");
     assert_eq!(out.trim(), "1");
 }
+
+#[test]
+fn char_type_checks_and_prints() {
+    let src = "fn main() {\n    c := 'A' as Char\n    print(c)\n}\n";
+    let out = run_to_string(src).expect("char should succeed");
+    assert_eq!(out.trim(), "A");
+}
+
+#[test]
+fn process_exit_is_never_and_non_returning() {
+    let src = "import std.process\n\nfn main() {\n    process.exit(0)\n}\n";
+    assert!(check_source("test.swan", src).is_ok());
+}

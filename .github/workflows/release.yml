@@ -47,9 +47,7 @@ jobs:
       - name: Synchronize VS Code extension version
         shell: bash
         run: |
-          VERSION="$(sed -n 's/^version = "\\([^"]*\\)".*/\\1/p' Cargo.toml | head -1)"
-          test -n "$VERSION"
-          node -e 'const fs=require("fs"); const p="editors/vscode/package.json"; const j=JSON.parse(fs.readFileSync(p,"utf8")); j.version=process.argv[1]; fs.writeFileSync(p, JSON.stringify(j,null,2)+"\\n");' "$VERSION"
+          node -e 'const fs=require("fs"); const cargo=fs.readFileSync("Cargo.toml","utf8"); const m=cargo.match(/^version = "([^"]+)"/m); if (!m) throw new Error("Root Cargo.toml version not found"); const p="editors/vscode/package.json"; const j=JSON.parse(fs.readFileSync(p,"utf8")); j.version=m[1]; fs.writeFileSync(p, JSON.stringify(j,null,2)+String.fromCharCode(10));'
       - name: Package VS Code extension
         shell: bash
         working-directory: editors/vscode
@@ -59,8 +57,12 @@ jobs:
       - name: Prepare swanup release asset
         shell: bash
         run: |
-          cp target/release/swanup "${{ matrix.swanup_asset }}"
-          chmod +x "${{ matrix.swanup_asset }}"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp target/release/swanup.exe "${{ matrix.swanup_asset }}"
+          else
+            cp target/release/swanup "${{ matrix.swanup_asset }}"
+            chmod +x "${{ matrix.swanup_asset }}"
+          fi
       - name: Package Unix archive
         if: runner.os != 'Windows'
         run: |
@@ -86,7 +88,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist\\swan\\bin | Out-Null
           Copy-Item "target\\${{ matrix.target }}\\release\\swan.exe" dist\\swan\\bin\\
           Copy-Item "target\\${{ matrix.target }}\\release\\swanc.exe" dist\\swan\\bin\\
-          Copy-Item dist\\swan\\swan-language.vsix dist\\swan\\
           Compress-Archive -Path dist\\swan -DestinationPath "${{ matrix.archive }}" -Force
       - name: Generate SHA-256 checksums (Windows)
         if: runner.os == 'Windows'

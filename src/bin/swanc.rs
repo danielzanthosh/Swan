@@ -204,7 +204,16 @@ fn main() {
             "ast" => print_ast(&input_path),
             "mir" => print_mir(&input_path),
             "llvm-ir" => match compile_file_to_llvm_ir(&input_path) {
-                Ok(ir) => print!("{}", ir),
+                Ok(ir) => {
+                    if let Some(ref f) = out_file {
+                        if let Err(e) = std::fs::write(f, ir) {
+                            eprint_err_msg(&format!("could not write output: {}", e));
+                            process::exit(1);
+                        }
+                    } else {
+                        print!("{}", ir);
+                    }
+                }
                 Err(e) => {
                     eprint_err_msg(&e);
                     process::exit(1);

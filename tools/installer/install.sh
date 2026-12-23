@@ -47,6 +47,7 @@ TMP_CLONE=""
 TMP_DL=""
 INSTALLED_PREBUILT=0
 
+REPO_ROOT=""
 if [ -f "$SCRIPT_DIR/../../Cargo.toml" ] && [ -f "$SCRIPT_DIR/../../src/bin/swanc.rs" ]; then
     REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)"
 elif [ -f "./Cargo.toml" ] && [ -f "./src/bin/swanc.rs" ]; then

@@ -10,8 +10,8 @@ Each `.swan` source file defines a module (or a directory with `mod.swan` define
 
 ### Syntax
 ```swan
-import std.io
-import std.collections.{Map, Set}
+import std/io
+import std/collections
 import math.vector as vec
 ```
 

@@ -1,4 +1,4 @@
-import std.strings
+import std/strings
 
 pub fn escape_html(s: String) -> String {
     mut out := strings.replace(s, "&", "&amp;")

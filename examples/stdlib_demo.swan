@@ -1,6 +1,6 @@
-import std.math
+import std/math
 
-import std.strings
+import std/strings
 
 fn main() {
     print(math.abs(-42))

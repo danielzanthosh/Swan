@@ -332,6 +332,19 @@ impl<'a> Resolver<'a> {
                     let mod_name = imp
                         .alias
                         .unwrap_or_else(|| *imp.path.last().expect("non-empty import path"));
+                    if let Some(&prev_id) = self.scopes[0].get(&mod_name) {
+                        let prev_span = self.map.def(prev_id).span;
+                        let m_str = self.interner.resolve(mod_name).to_owned();
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E0201",
+                                format!("cannot redeclare `{}` in the same scope", m_str),
+                                imp.span,
+                            )
+                            .with_note(prev_span, "previous import here"),
+                        );
+                        continue;
+                    }
                     let mod_def = self.alloc_def(mod_name, DefKind::Module, imp.span);
                     self.scopes[0].insert(mod_name, mod_def);
                     self.map.node_to_def.insert(imp.id, mod_def);

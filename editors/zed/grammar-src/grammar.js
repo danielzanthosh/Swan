@@ -37,7 +37,7 @@ module.exports = grammar({
     import_declaration: $ => seq(
       "import",
       $.identifier,
-      repeat(seq(".", $.identifier)),
+      repeat(seq("/", $.identifier)),
       optional(seq("as", $.identifier))
     ),
 

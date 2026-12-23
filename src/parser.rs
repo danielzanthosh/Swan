@@ -205,9 +205,9 @@ impl<'a> Parser<'a> {
         let mut path = Vec::new();
         let (first, mut end) = self.expect_ident("expected module name after `import`")?;
         path.push(first);
-        while *self.peek_kind() == TokenKind::Dot {
+        while *self.peek_kind() == TokenKind::Slash {
             self.bump();
-            let (seg, seg_sp) = self.expect_ident("expected module segment after `.`")?;
+            let (seg, seg_sp) = self.expect_ident("expected module segment after `/`")?;
             path.push(seg);
             end = seg_sp;
         }

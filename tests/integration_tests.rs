@@ -591,10 +591,10 @@ fn stdlib_works_in_both_interpreter_and_native_exe() {
 
     let src = format!(
         r#"
-import std.math
-import std.strings
-import std.fs
-import std.env
+import std/math
+import std/strings
+import std/fs
+import std/env
 
 fn main() {{
     print(math.abs(-7))
@@ -722,7 +722,7 @@ fn generics_closures_and_io_write_native_match_interpreter() {
     let swan_src = dir.join("main.swan");
     std::fs::write(
         &swan_src,
-        r#"import std.io
+        r#"import std/io
 
 enum Choice<T> {
     Pick(T)
@@ -944,9 +944,9 @@ fn std_time_and_sync_concurrency_work_in_both_interpreter_and_native_exe() {
     let swan_src = dir.join("main.swan");
     std::fs::write(
         &swan_src,
-        r#"import std.time
+        r#"import std/time
 
-import std.sync
+import std/sync
 
 fn main() {
     t0 := time.now_ms()
@@ -996,7 +996,7 @@ fn conversions_parsing_and_math_extras_work_in_both_interp_and_native() {
     let swan_src = dir.join("main.swan");
     std::fs::write(
         &swan_src,
-        r#"import std.math
+        r#"import std/math
 
 fn main() {
     a := 7 as Float
@@ -1188,11 +1188,11 @@ fn std_collections_fs_env_process_and_net_work_in_both_interp_and_native() {
     let swan_src = dir.join("main.swan");
     let src = format!(
         r#"
-import std.collections
-import std.fs
-import std.env
-import std.process
-import std.net
+import std/collections
+import std/fs
+import std/env
+import std/process
+import std/net
 
 fn main() {{
     m := collections.map_new()
@@ -1392,9 +1392,9 @@ fn smart_pointers_channels_mutex_and_tcp_server_match_native_and_interp() {
     let make_src = |port: u16| {
         format!(
             r#"
-import std.mem
-import std.sync
-import std.net
+import std/mem
+import std/sync
+import std/net
 
 fn main() {{
     b := mem.box_new(10)
@@ -1487,9 +1487,9 @@ fn wildcard_discard_empty_array_string_concat_and_threaded_interp_match_native()
     std::fs::create_dir_all(&dir).unwrap();
 
     let swan_src = dir.join("main.swan");
-    let src = r#"import std.sync
+    let src = r#"import std/sync
 
-import std.time
+import std/time
 
 fn helper() -> Int {
     7
@@ -1652,7 +1652,7 @@ fn check_rejects_missing_and_missigned_main() {
 #[test]
 fn interp_traps_box_use_after_free_and_double_free() {
     // CRIT-3 (interpreter side): freed handles must trap, not silently read 0.
-    let use_after_free = r#"import std.mem
+    let use_after_free = r#"import std/mem
 
 fn main() {
     h := mem.box_new(99)
@@ -1663,7 +1663,7 @@ fn main() {
     let err = run_to_string(use_after_free).expect_err("box use-after-free must trap");
     assert!(err.contains("box"), "expected box handle error in: {err}");
 
-    let double_free = r#"import std.mem
+    let double_free = r#"import std/mem
 
 fn main() {
     h := mem.box_new(99)
@@ -1716,7 +1716,7 @@ fn native_traps_on_integer_overflow() {
 fn native_traps_on_box_double_free() {
     // CRIT-3 (native side): double-free must be a clean trap (non-zero exit,
     // diagnostic on stderr), not a heap-corruption abort.
-    let src = r#"import std.mem
+    let src = r#"import std/mem
 
 fn main() {
     h := mem.box_new(99)
@@ -2218,6 +2218,185 @@ fn char_type_checks_and_prints() {
 
 #[test]
 fn process_exit_is_never_and_non_returning() {
-    let src = "import std.process\n\nfn main() {\n    process.exit(0)\n}\n";
+    let src = "import std/process\n\nfn main() {\n    process.exit(0)\n}\n";
     assert!(check_source("test.swan", src).is_ok());
+}
+
+// ---------------------------------------------------------------------------
+// Module syntax (slash-separated import paths) tests.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn stdlib_imports_use_slash_syntax() {
+    let src = r#"import std/math
+import std/strings
+
+fn main() {
+    print(math.sqrt(25.0) as Int)
+    print(strings.trim("  Swan  "))
+}
+"#;
+    let out = run_to_string(src).expect("stdlib slash imports should run");
+    assert_eq!(out, "5\nSwan\n");
+}
+
+#[test]
+fn import_alias_works() {
+    let dir = std::env::temp_dir().join("swan_alias_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("utils")).unwrap();
+    std::fs::write(
+        dir.join("utils").join("math.swan"),
+        "pub fn square(x: Int) -> Int { x * x }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.swan"),
+        "import utils/math as m\n\nfn main() {\n    print(m.square(6))\n}\n",
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    swan::driver::run_file(&dir.join("main.swan"), &mut out).expect("import alias should run");
+    assert_eq!(String::from_utf8(out).unwrap(), "36\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nested_local_module_imports() {
+    let dir = std::env::temp_dir().join("swan_nested_module_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("utils").join("sub")).unwrap();
+    std::fs::write(
+        dir.join("utils").join("sub").join("math.swan"),
+        "pub fn square(x: Int) -> Int { x * x }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.swan"),
+        "import utils/sub/math\n\nfn main() {\n    print(math.square(7))\n}\n",
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    swan::driver::run_file(&dir.join("main.swan"), &mut out)
+        .expect("nested local import should run");
+    assert_eq!(String::from_utf8(out).unwrap(), "49\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn member_access_preserved_after_import() {
+    let src = r#"import std/math
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn main() {
+    p := Point { x: 3, y: 4 }
+    print(p.x)
+    print(math.sqrt(25.0) as Int)
+}
+"#;
+    let out = run_to_string(src).expect("member access after import should work");
+    assert_eq!(out, "3\n5\n");
+}
+
+#[test]
+fn division_operator_preserved_outside_imports() {
+    let src = r#"import std/math
+
+fn main() {
+    print(10 / 2)
+    print(10 / 4)
+    print(7 / 2)
+}
+"#;
+    let out = run_to_string(src).expect("division should work");
+    assert_eq!(out, "5\n2\n3\n");
+}
+
+#[test]
+fn comments_containing_slashes() {
+    let src = r#"import std/math
+// http://example.com is just a comment
+/* https://example.org is a block comment */
+fn main() {
+    print(math.sqrt(25.0) as Int)
+}
+"#;
+    let out = run_to_string(src).expect("comments with slashes should run");
+    assert_eq!(out, "5\n");
+}
+
+#[test]
+fn missing_std_module_rejected() {
+    let dir = std::env::temp_dir().join("swan_missing_std_module_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.swan");
+    std::fs::write(&path, "import std/nonexistent\n\nfn main() {\n}\n").unwrap();
+    let err = swan::driver::check_file(&path).expect_err("missing std module should fail");
+    assert!(err.contains("unknown standard library module"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_local_module_rejected() {
+    let dir = std::env::temp_dir().join("swan_missing_local_module_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.swan");
+    std::fs::write(&path, "import utils/nonexistent\n\nfn main() {\n}\n").unwrap();
+    let err = swan::driver::check_file(&path).expect_err("missing local module should fail");
+    assert!(err.contains("cannot load module"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn circular_imports_detected() {
+    let dir = std::env::temp_dir().join("swan_circular_import_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("a.swan"),
+        "import b\n\npub fn foo() -> Int { 1 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("b.swan"),
+        "import a\n\npub fn bar() -> Int { 2 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.swan"),
+        "import a\n\nfn main() {\n    print(a.foo())\n}\n",
+    )
+    .unwrap();
+    let err =
+        swan::driver::check_file(&dir.join("main.swan")).expect_err("circular import should fail");
+    assert!(err.contains("circular import"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn duplicate_imports_rejected() {
+    let src = "import std/math\nimport std/math\n\nfn main() {\n}\n";
+    let err = check_source("t.swan", src).expect_err("duplicate import should fail");
+    assert!(err.contains("cannot redeclare"));
+}
+
+#[test]
+fn malformed_import_paths_rejected() {
+    let err = check_source("t.swan", "import std/\n\nfn main() {\n}\n")
+        .expect_err("trailing slash should be rejected");
+    assert!(err.contains("expected module segment after `/`"));
+
+    let err = check_source("t.swan", "import /math\n\nfn main() {\n}\n")
+        .expect_err("leading slash should be rejected");
+    assert!(err.contains("expected module name after `import`"));
+
+    let err = check_source("t.swan", "import\n\nfn main() {\n}\n")
+        .expect_err("empty import should be rejected");
+    assert!(err.contains("expected module name after `import`"));
 }

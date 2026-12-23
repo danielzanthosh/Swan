@@ -178,7 +178,7 @@ impl<'a> Formatter<'a> {
                 self.out.push_str("import ");
                 for (i, seg) in imp.path.iter().enumerate() {
                     if i > 0 {
-                        self.out.push('.');
+                        self.out.push('/');
                     }
                     self.push_sym(*seg);
                 }

@@ -1,12 +1,12 @@
-import std.env
+import std/env
 
-import std.fs
+import std/fs
 
-import std.net
+import std/net
 
-import std.process
+import std/process
 
-import std.strings
+import std/strings
 
 import markdown
 

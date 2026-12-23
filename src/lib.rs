@@ -1,6 +1,7 @@
 pub mod ast;
 pub mod codegen;
 pub mod diagnostics;
+pub mod doctor;
 pub mod driver;
 pub mod fmt;
 pub mod interp;

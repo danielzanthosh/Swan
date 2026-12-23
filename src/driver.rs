@@ -76,18 +76,28 @@ pub(crate) fn load_imports(
                 if imp.path.len() != 2
                     || crate::stdlib::module_functions(interner.resolve(imp.path[1])).is_none()
                 {
-                    let name: Vec<&str> = imp.path.iter().map(|s| interner.resolve(*s)).collect();
+                    let name: String = imp
+                        .path
+                        .iter()
+                        .map(|s| interner.resolve(*s))
+                        .collect::<Vec<_>>()
+                        .join("/");
                     diags.push(Diagnostic::error(
                         "E0204",
-                        format!("unknown standard library module `{}`", name.join(".")),
+                        format!("unknown standard library module `{}`", name),
                         imp.span,
                     ));
                 }
                 continue;
             }
             let mut rel = PathBuf::new();
-            for seg in &imp.path {
+            let mut rel_display = String::new();
+            for (idx, seg) in imp.path.iter().enumerate() {
                 rel.push(interner.resolve(*seg));
+                if idx > 0 {
+                    rel_display.push('/');
+                }
+                rel_display.push_str(interner.resolve(*seg));
             }
             rel.set_extension("swan");
             let target = base_dir.join(&rel);
@@ -95,7 +105,7 @@ pub(crate) fn load_imports(
             if !visiting.insert(canon.clone()) {
                 diags.push(Diagnostic::error(
                     "E0204",
-                    format!("circular import detected for `{}`", rel.display()),
+                    format!("circular import detected for `{}`", rel_display),
                     imp.span,
                 ));
                 continue;
@@ -122,7 +132,7 @@ pub(crate) fn load_imports(
                 Err(e) => {
                     diags.push(Diagnostic::error(
                         "E0204",
-                        format!("cannot load module `{}`: {}", rel.display(), e),
+                        format!("cannot load module `{}`: {}", rel_display, e),
                         imp.span,
                     ));
                 }

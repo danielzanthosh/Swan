@@ -1,7 +1,7 @@
 /// Contact Manager — demonstrates Swan's type safety, memory safety, and borrow checking.
 /// Features: Option<T> (from Map.get), Map<K,V>, structs, pattern matching, borrow checker.
 
-import std.io
+import std/io
 
 struct Contact {
     id: Int

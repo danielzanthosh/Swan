@@ -845,19 +845,27 @@ impl<'a> CGen<'a> {
              #endif\n\
                  int64_t res = t->result; free(t); return res;\n\
              }\n\
-             typedef struct { int64_t magic; int64_t val; } swan_box_t;\n\
-             static inline swan_box_t* swan_box_check(int64_t h) { swan_box_t* b = (swan_box_t*)(intptr_t)h; if (!b || b->magic != (int64_t)0x5357414E424F5801LL) { fflush(stdout); fprintf(stderr, \"runtime error: invalid box handle (use-after-free, double-free, or forged handle)\\n\"); exit(1); } return b; }\n\
-             static inline int64_t swan_box_new(int64_t v) { swan_box_t* p = (swan_box_t*)malloc(sizeof(swan_box_t)); p->magic = (int64_t)0x5357414E424F5801LL; p->val = v; return (int64_t)(intptr_t)p; }\n\
-             static inline int64_t swan_box_get(int64_t h) { return swan_box_check(h)->val; }\n\
-             static inline void swan_box_set(int64_t h, int64_t v) { swan_box_check(h)->val = v; }\n\
-             static inline void swan_box_free(int64_t h) { swan_box_t* b = swan_box_check(h); b->magic = (int64_t)0x5357414E424F58DELL; b->val = 0; free(b); }\n\
-             typedef struct { int64_t magic; int64_t count; int64_t val; } swan_rc_t;\n\
-             static inline swan_rc_t* swan_rc_check(int64_t h) { swan_rc_t* r = (swan_rc_t*)(intptr_t)h; if (!r || r->magic != (int64_t)0x5357414E52430101LL) { fflush(stdout); fprintf(stderr, \"runtime error: invalid rc handle (use-after-drop, double-drop, or forged handle)\\n\"); exit(1); } return r; }\n\
-             static inline int64_t swan_rc_new(int64_t v) { swan_rc_t* r = (swan_rc_t*)malloc(sizeof(swan_rc_t)); r->magic = (int64_t)0x5357414E52430101LL; r->count = 1; r->val = v; return (int64_t)(intptr_t)r; }\n\
-             static inline int64_t swan_rc_clone(int64_t h) { swan_rc_check(h)->count++; return h; }\n\
-             static inline int64_t swan_rc_get(int64_t h) { return swan_rc_check(h)->val; }\n\
-             static inline int64_t swan_rc_count(int64_t h) { return swan_rc_check(h)->count; }\n\
-             static inline void swan_rc_drop(int64_t h) { swan_rc_t* r = swan_rc_check(h); if (--r->count <= 0) { r->magic = (int64_t)0x5357414E524301DELL; free(r); } }\n\
+             typedef struct { int64_t id; int64_t val; int alive; } swan_box_slot_t;\n\
+             static swan_box_slot_t* swan_box_slots = NULL;\n\
+             static size_t swan_box_n = 0, swan_box_cap = 0;\n\
+             static int64_t swan_box_next_id = 1;\n\
+             static swan_box_slot_t* swan_box_find(int64_t h) { for (size_t i=0;i<swan_box_n;i++) if (swan_box_slots[i].id==h && swan_box_slots[i].alive) return &swan_box_slots[i]; return NULL; }\n\
+             static void swan_box_fail(void) { fflush(stdout); fprintf(stderr, \"runtime error: invalid box handle (use-after-free, double-free, or forged handle)\\n\"); exit(1); }\n\
+             static int64_t swan_box_new(int64_t v) { if (swan_box_n==swan_box_cap){ size_t nc=swan_box_cap?swan_box_cap*2:16; swan_box_slot_t* np=realloc(swan_box_slots,nc*sizeof(swan_box_slot_t)); if(!np){ fflush(stdout); fprintf(stderr,\"runtime error: out of memory\\n\"); exit(1);} swan_box_slots=np; swan_box_cap=nc;} int64_t id=swan_box_next_id++; swan_box_slots[swan_box_n].id=id; swan_box_slots[swan_box_n].val=v; swan_box_slots[swan_box_n].alive=1; swan_box_n++; return id; }\n\
+             static int64_t swan_box_get(int64_t h){ swan_box_slot_t*s=swan_box_find(h); if(!s) swan_box_fail(); return s->val; }\n\
+             static void swan_box_set(int64_t h,int64_t v){ swan_box_slot_t*s=swan_box_find(h); if(!s) swan_box_fail(); s->val=v; }\n\
+             static void swan_box_free(int64_t h){ swan_box_slot_t*s=swan_box_find(h); if(!s) swan_box_fail(); s->alive=0; }\n\
+             typedef struct { int64_t id; int64_t count; int64_t val; int alive; } swan_rc_slot_t;\n\
+             static swan_rc_slot_t* swan_rc_slots = NULL;\n\
+             static size_t swan_rc_n = 0, swan_rc_cap = 0;\n\
+             static int64_t swan_rc_next_id = 1;\n\
+             static swan_rc_slot_t* swan_rc_find(int64_t h){ for(size_t i=0;i<swan_rc_n;i++) if(swan_rc_slots[i].id==h && swan_rc_slots[i].alive) return &swan_rc_slots[i]; return NULL;}\n\
+             static void swan_rc_fail(void){ fflush(stdout); fprintf(stderr,\"runtime error: invalid rc handle (use-after-drop, double-drop, or forged handle)\\n\"); exit(1);}\n\
+             static int64_t swan_rc_new(int64_t v){ if(swan_rc_n==swan_rc_cap){ size_t nc=swan_rc_cap?swan_rc_cap*2:16; swan_rc_slot_t*np=realloc(swan_rc_slots,nc*sizeof(swan_rc_slot_t)); if(!np){ fflush(stdout); fprintf(stderr,\"runtime error: out of memory\\n\"); exit(1);} swan_rc_slots=np; swan_rc_cap=nc;} int64_t id=swan_rc_next_id++; swan_rc_slots[swan_rc_n].id=id; swan_rc_slots[swan_rc_n].count=1; swan_rc_slots[swan_rc_n].val=v; swan_rc_slots[swan_rc_n].alive=1; swan_rc_n++; return id;}\n\
+             static int64_t swan_rc_clone(int64_t h){ swan_rc_slot_t*s=swan_rc_find(h); if(!s) swan_rc_fail(); s->count++; return h;}\n\
+             static int64_t swan_rc_get(int64_t h){ swan_rc_slot_t*s=swan_rc_find(h); if(!s) swan_rc_fail(); return s->val;}\n\
+             static int64_t swan_rc_count(int64_t h){ swan_rc_slot_t*s=swan_rc_find(h); if(!s) swan_rc_fail(); return s->count;}\n\
+             static void swan_rc_drop(int64_t h){ swan_rc_slot_t*s=swan_rc_find(h); if(!s) swan_rc_fail(); if(--s->count<=0) s->alive=0;}\n\
              typedef struct {\n\
                  int64_t val;\n\
              #ifdef _WIN32\n\
@@ -867,7 +875,7 @@ impl<'a> CGen<'a> {
              #endif\n\
              } swan_mutex_t;\n\
              static inline int64_t swan_mutex_new(int64_t v) {\n\
-                 swan_mutex_t* m = (swan_mutex_t*)malloc(sizeof(swan_mutex_t)); m->val = v;\n\
+                 swan_mutex_t* m = (swan_mutex_t*)malloc(sizeof(swan_mutex_t)); if(!m){ fflush(stdout); fprintf(stderr,\"runtime error: out of memory\\n\"); exit(1);} m->val = v;\n\
              #ifdef _WIN32\n\
                  InitializeCriticalSection(&m->cs);\n\
              #else\n\
@@ -875,8 +883,9 @@ impl<'a> CGen<'a> {
              #endif\n\
                  return (int64_t)(intptr_t)m;\n\
              }\n\
+             static inline swan_mutex_t* swan_mutex_check(int64_t h){ swan_mutex_t* m=(swan_mutex_t*)(intptr_t)h; if(!m){ fflush(stdout); fprintf(stderr,\"runtime error: invalid mutex handle\\n\"); exit(1);} return m;}\n\
              static inline int64_t swan_mutex_lock_get(int64_t h) {\n\
-                 swan_mutex_t* m = (swan_mutex_t*)(intptr_t)h;\n\
+                 swan_mutex_t* m = swan_mutex_check(h);\n\
              #ifdef _WIN32\n\
                  EnterCriticalSection(&m->cs);\n\
              #else\n\
@@ -885,7 +894,7 @@ impl<'a> CGen<'a> {
                  return m->val;\n\
              }\n\
              static inline void swan_mutex_set_unlock(int64_t h, int64_t v) {\n\
-                 swan_mutex_t* m = (swan_mutex_t*)(intptr_t)h;\n\
+                 swan_mutex_t* m = swan_mutex_check(h);\n\
                  m->val = v;\n\
              #ifdef _WIN32\n\
                  LeaveCriticalSection(&m->cs);\n\

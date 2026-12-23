@@ -3,7 +3,7 @@
 ## 15.1 Heap Allocation with std.mem.box_*
 
 ```swan
-import std.mem
+import std/mem
 
 fn main() {
 b := mem.box_new(10)

@@ -8,6 +8,7 @@ use swan::ast::Item;
 use swan::codegen::compile_file_to_executable;
 use swan::diagnostics::DiagnosticBag;
 use swan::diagnostics::color::{self, ColorMode};
+use swan::doctor;
 use swan::driver::{check_file, run_file, run_test_file};
 use swan::fmt::format_source;
 use swan::lexer::lex;
@@ -45,6 +46,7 @@ fn print_usage() {
     println!("    add <pkg>        Add a dependency to swan.toml and update swan.lock");
     println!("    remove <pkg>     Remove a dependency from swan.toml and update swan.lock");
     println!("    lsp              Start the Swan Language Server over stdio");
+    println!("    doctor           Diagnose installation, environment, compiler, project");
     println!();
     println!("{}", color::bold_green("OPTIONS:", c));
     println!("    -h, --help                Print help information");
@@ -166,6 +168,8 @@ fn main() {
     let mut release = false;
     let mut check_only = false;
     let mut verbose = false;
+    let mut json = false;
+    let mut project: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -178,6 +182,10 @@ fn main() {
             "--release" => release = true,
             "--check" => check_only = true,
             "-v" | "--verbose" => verbose = true,
+            "--json" => json = true,
+            "--project" => {
+                project = Some(parse_flag_value(rest, &mut i, "--project"));
+            }
             "--all-targets" | "--nocapture" | "--lib" | "--bin" | "-q" | "--quiet" => {}
             "--manifest-path" => {
                 manifest_path = Some(parse_flag_value(rest, &mut i, "--manifest-path"));
@@ -607,6 +615,12 @@ fn main() {
                     eprint_err_msg("error: no tests discovered\n");
                 }
                 process::exit(1);
+            }
+        }
+        "doctor" => {
+            let code = doctor::run_doctor(verbose, json, project.as_deref());
+            if code != 0 {
+                process::exit(code);
             }
         }
         _ => {

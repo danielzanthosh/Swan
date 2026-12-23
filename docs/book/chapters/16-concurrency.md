@@ -3,7 +3,7 @@
 ## 16.1 Threads (std.sync.spawn & join)
 
 ```swan
-import std.sync
+import std/sync
 
 fn main() {
 h := sync.spawn(() => 21 * 2)

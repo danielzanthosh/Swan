@@ -3,7 +3,7 @@
 Using `std.net.tcp_listen`, `tcp_accept`, `tcp_read`, and `tcp_write`, you can build a working HTTP server in pure Swan:
 
 ```swan
-import std.net
+import std/net
 
 fn handle_client(peer: Int) {
 _ := net.tcp_read(peer, 1024)

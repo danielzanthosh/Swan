@@ -3,10 +3,10 @@
 Combine `std.env.args()`, `std.fs.read_file`, `std.strings.split`, and `std.io.eprint` to build a clean `minigrep`-style tool:
 
 ```swan
-import std.env
-import std.fs
-import std.strings
-import std.io
+import std/env
+import std/fs
+import std/strings
+import std/io
 
 fn search_file(query: String, path: String) -> Result<Unit, String> {
 contents := fs.read_file(path)?

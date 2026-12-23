@@ -29,7 +29,7 @@ Item            = [ 'pub' ] ( FunctionDecl
                             | EnumDecl
                             | ImportDecl ) ;
 
-ImportDecl      = 'import' IDENT { '.' IDENT } [ '.' '{' IDENT { ',' IDENT } [ ',' ] '}' ] [ 'as' IDENT ] ;
+ImportDecl      = 'import' IDENT { '/' IDENT } [ 'as' IDENT ] ;
 
 FunctionDecl    = 'fn' IDENT [ GenericParams ] '(' [ ParamList ] ')' [ '->' Type ] Block ;
 GenericParams   = '<' IDENT { ',' IDENT } [ ',' ] '>' ;

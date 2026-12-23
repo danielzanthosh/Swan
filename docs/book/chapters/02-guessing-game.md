@@ -3,9 +3,9 @@
 Let's build an interactive number-guessing game using `std.io`, `std.math`, `std.time`, loops, and exhaustive `match`.
 
 ```swan
-import std.io
-import std.math
-import std.time
+import std/io
+import std/math
+import std/time
 
 fn main() {
 print("Guess the number (1..100)!")

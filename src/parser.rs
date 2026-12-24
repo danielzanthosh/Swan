@@ -26,10 +26,13 @@ pub fn parse_with_id_start(
         next_id: start_id,
         self_sym,
         diags,
+        depth: 0,
     };
     let prog = parser.parse_program();
     (prog, parser.next_id)
 }
+
+const MAX_NESTING_DEPTH: usize = 128;
 
 struct Parser<'a> {
     tokens: &'a [Token],
@@ -37,6 +40,7 @@ struct Parser<'a> {
     next_id: u32,
     self_sym: Symbol,
     diags: &'a mut DiagnosticBag,
+    depth: usize,
 }
 
 impl TypeExpr {
@@ -53,6 +57,25 @@ impl TypeExpr {
 }
 
 impl<'a> Parser<'a> {
+    fn enter_depth(&mut self, span: Span) -> bool {
+        self.depth += 1;
+        if self.depth > MAX_NESTING_DEPTH {
+            self.depth -= 1;
+            self.diags.push(Diagnostic::error(
+                "E0105",
+                format!("maximum nesting depth exceeded (limit {MAX_NESTING_DEPTH})"),
+                span,
+            ));
+            false
+        } else {
+            true
+        }
+    }
+
+    fn exit_depth(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
     fn alloc_id(&mut self) -> NodeId {
         let id = NodeId(self.next_id);
         self.next_id += 1;
@@ -516,6 +539,15 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_type_expr(&mut self) -> Option<TypeExpr> {
+        if !self.enter_depth(self.peek().span) {
+            return None;
+        }
+        let result = self.parse_type_expr_inner();
+        self.exit_depth();
+        result
+    }
+
+    fn parse_type_expr_inner(&mut self) -> Option<TypeExpr> {
         if *self.peek_kind() == TokenKind::Amp {
             let start = self.bump().span;
             let mutable = if *self.peek_kind() == TokenKind::Mut {
@@ -753,6 +785,15 @@ impl<'a> Parser<'a> {
 
     fn parse_block(&mut self) -> Option<Block> {
         let lbrace = self.expect(&TokenKind::LBrace, "expected `{` to start block")?;
+        if !self.enter_depth(lbrace.span) {
+            return None;
+        }
+        let result = self.parse_block_contents(lbrace);
+        self.exit_depth();
+        result
+    }
+
+    fn parse_block_contents(&mut self, lbrace: Token) -> Option<Block> {
         let mut stmts = Vec::new();
         let mut tail: Option<Box<Expr>> = None;
 
@@ -1041,6 +1082,15 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_assign(&mut self, allow_struct_lit: bool) -> Option<Expr> {
+        if !self.enter_depth(self.peek().span) {
+            return None;
+        }
+        let result = self.parse_assign_inner(allow_struct_lit);
+        self.exit_depth();
+        result
+    }
+
+    fn parse_assign_inner(&mut self, allow_struct_lit: bool) -> Option<Expr> {
         let lhs = self.parse_pipe(allow_struct_lit)?;
         let op = match self.peek_kind() {
             TokenKind::Eq => AssignOp::Assign,
@@ -1287,7 +1337,12 @@ impl<'a> Parser<'a> {
             }
             _ => return self.parse_postfix(allow_struct_lit),
         };
-        let expr = self.parse_unary(allow_struct_lit)?;
+        if !self.enter_depth(start) {
+            return None;
+        }
+        let inner = self.parse_unary(allow_struct_lit);
+        self.exit_depth();
+        let expr = inner?;
         let span = start.merge(expr.span);
         Some(Expr {
             id: self.alloc_id(),
@@ -1958,12 +2013,304 @@ enum StmtOrTail {
     Expr(Expr),
 }
 
-#[cfg(test)]
+pub const MAX_AST_DEPTH: usize = 128;
+
+pub fn ast_max_depth(program: &Program) -> (usize, Option<Span>) {
+    #[derive(Copy, Clone)]
+    enum Node<'a> {
+        Item(&'a Item),
+        Expr(&'a Expr),
+        Stmt(&'a Stmt),
+        Block(&'a Block),
+        Type(&'a TypeExpr),
+        Pattern(&'a Pattern),
+    }
+
+    let mut stack: Vec<(Node<'_>, usize)> =
+        program.items.iter().map(|i| (Node::Item(i), 1)).collect();
+    let mut max_depth = 0usize;
+    let mut max_span: Option<Span> = None;
+
+    while let Some((node, depth)) = stack.pop() {
+        let span = match node {
+            Node::Item(Item::Function(f)) => f.span,
+            Node::Item(Item::Struct(s)) => s.span,
+            Node::Item(Item::Enum(e)) => e.span,
+            Node::Item(Item::Impl(i)) => i.span,
+            Node::Item(Item::Trait(t)) => t.span,
+            Node::Item(Item::Import(i)) => i.span,
+            Node::Expr(e) => e.span,
+            Node::Stmt(Stmt::VarDecl { span, .. }) => *span,
+            Node::Stmt(Stmt::TupleDecl { span, .. }) => *span,
+            Node::Stmt(Stmt::Return { span, .. }) => *span,
+            Node::Stmt(Stmt::Break { span, .. }) => *span,
+            Node::Stmt(Stmt::Continue { span, .. }) => *span,
+            Node::Stmt(Stmt::While { span, .. }) => *span,
+            Node::Stmt(Stmt::Loop { span, .. }) => *span,
+            Node::Stmt(Stmt::For { span, .. }) => *span,
+            Node::Stmt(Stmt::Expr { span, .. }) => *span,
+            Node::Stmt(Stmt::FnDecl { span, .. }) => *span,
+            Node::Block(b) => b.span,
+            Node::Type(t) => t.span(),
+            Node::Pattern(Pattern::Wildcard(s)) => *s,
+            Node::Pattern(Pattern::Literal(_, s)) => *s,
+            Node::Pattern(Pattern::Binding { span, .. }) => *span,
+            Node::Pattern(Pattern::EnumVariant { span, .. }) => *span,
+            Node::Pattern(Pattern::Constructor { span, .. }) => *span,
+        };
+        if depth > max_depth {
+            max_depth = depth;
+            max_span = Some(span);
+        }
+
+        match node {
+            Node::Item(Item::Function(f)) => {
+                for p in &f.params {
+                    if let Some(t) = &p.ty {
+                        stack.push((Node::Type(t), depth + 1));
+                    }
+                }
+                if let Some(t) = &f.return_type {
+                    stack.push((Node::Type(t), depth + 1));
+                }
+                stack.push((Node::Block(&f.body), depth + 1));
+            }
+            Node::Item(Item::Struct(s)) => {
+                for f in &s.fields {
+                    stack.push((Node::Type(&f.ty), depth + 1));
+                }
+            }
+            Node::Item(Item::Enum(e)) => {
+                for v in &e.variants {
+                    for vf in &v.fields {
+                        stack.push((Node::Type(&vf.ty), depth + 1));
+                    }
+                }
+            }
+            Node::Item(Item::Impl(i)) => {
+                for m in &i.methods {
+                    for p in &m.params {
+                        if let Some(t) = &p.ty {
+                            stack.push((Node::Type(t), depth + 1));
+                        }
+                    }
+                    if let Some(t) = &m.return_type {
+                        stack.push((Node::Type(t), depth + 1));
+                    }
+                    stack.push((Node::Block(&m.body), depth + 1));
+                }
+            }
+            Node::Item(Item::Trait(t)) => {
+                for m in &t.methods {
+                    for p in &m.params {
+                        if let Some(ty) = &p.ty {
+                            stack.push((Node::Type(ty), depth + 1));
+                        }
+                    }
+                    if let Some(ty) = &m.ret_type {
+                        stack.push((Node::Type(ty), depth + 1));
+                    }
+                }
+            }
+            Node::Item(Item::Import(i)) => {
+                for it in &i.items {
+                    stack.push((Node::Item(it), depth + 1));
+                }
+            }
+            Node::Expr(e) => match &e.kind {
+                ExprKind::Literal(_) | ExprKind::Var(_) => {}
+                ExprKind::StringInterp(parts) => {
+                    for part in parts {
+                        if let InterpPart::Expr(inner) = part {
+                            stack.push((Node::Expr(inner), depth + 1));
+                        }
+                    }
+                }
+                ExprKind::Unary { expr: inner, .. }
+                | ExprKind::Cast { expr: inner, .. }
+                | ExprKind::Try(inner)
+                | ExprKind::Await(inner) => {
+                    stack.push((Node::Expr(inner), depth + 1));
+                }
+                ExprKind::Binary { lhs, rhs, .. } | ExprKind::Pipe { lhs, rhs } => {
+                    stack.push((Node::Expr(lhs), depth + 1));
+                    stack.push((Node::Expr(rhs), depth + 1));
+                }
+                ExprKind::Assign { target, value, .. } => {
+                    stack.push((Node::Expr(target), depth + 1));
+                    stack.push((Node::Expr(value), depth + 1));
+                }
+                ExprKind::Call { callee, args } => {
+                    stack.push((Node::Expr(callee), depth + 1));
+                    for a in args {
+                        stack.push((Node::Expr(a), depth + 1));
+                    }
+                }
+                ExprKind::Closure { params, body } => {
+                    for p in params {
+                        if let Some(t) = &p.ty {
+                            stack.push((Node::Type(t), depth + 1));
+                        }
+                    }
+                    stack.push((Node::Expr(body), depth + 1));
+                }
+                ExprKind::FieldAccess { object, .. }
+                | ExprKind::TupleIndex { target: object, .. } => {
+                    stack.push((Node::Expr(object), depth + 1));
+                }
+                ExprKind::Index { target, index } => {
+                    stack.push((Node::Expr(target), depth + 1));
+                    stack.push((Node::Expr(index), depth + 1));
+                }
+                ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) | ExprKind::SetLit(elems) => {
+                    for e in elems {
+                        stack.push((Node::Expr(e), depth + 1));
+                    }
+                }
+                ExprKind::MapLit(pairs) => {
+                    for (k, v) in pairs {
+                        stack.push((Node::Expr(k), depth + 1));
+                        stack.push((Node::Expr(v), depth + 1));
+                    }
+                }
+                ExprKind::StructLit {
+                    type_args, fields, ..
+                } => {
+                    for t in type_args {
+                        stack.push((Node::Type(t), depth + 1));
+                    }
+                    for f in fields {
+                        stack.push((Node::Expr(&f.value), depth + 1));
+                    }
+                }
+                ExprKind::Match { scrutinee, arms } => {
+                    stack.push((Node::Expr(scrutinee), depth + 1));
+                    for arm in arms {
+                        stack.push((Node::Pattern(&arm.pattern), depth + 1));
+                        stack.push((Node::Expr(&arm.body), depth + 1));
+                    }
+                }
+                ExprKind::If {
+                    cond,
+                    then_block,
+                    else_branch,
+                } => {
+                    stack.push((Node::Expr(cond), depth + 1));
+                    stack.push((Node::Block(then_block), depth + 1));
+                    match else_branch {
+                        Some(ElseBranch::Block(b)) => stack.push((Node::Block(b), depth + 1)),
+                        Some(ElseBranch::If(e)) => stack.push((Node::Expr(e), depth + 1)),
+                        None => {}
+                    }
+                }
+                ExprKind::IfLet {
+                    pattern,
+                    expr: inner,
+                    then_block,
+                    else_branch,
+                    ..
+                } => {
+                    stack.push((Node::Pattern(pattern), depth + 1));
+                    stack.push((Node::Expr(inner), depth + 1));
+                    stack.push((Node::Block(then_block), depth + 1));
+                    match else_branch {
+                        Some(ElseBranch::Block(b)) => stack.push((Node::Block(b), depth + 1)),
+                        Some(ElseBranch::If(e)) => stack.push((Node::Expr(e), depth + 1)),
+                        None => {}
+                    }
+                }
+                ExprKind::Block(b) | ExprKind::Unsafe(b) | ExprKind::Async(b) => {
+                    stack.push((Node::Block(b), depth + 1));
+                }
+            },
+            Node::Stmt(Stmt::VarDecl { ty, init, .. }) => {
+                if let Some(t) = ty {
+                    stack.push((Node::Type(t), depth + 1));
+                }
+                stack.push((Node::Expr(init), depth + 1));
+            }
+            Node::Stmt(Stmt::TupleDecl { init, .. }) => {
+                stack.push((Node::Expr(init), depth + 1));
+            }
+            Node::Stmt(Stmt::Return { value: Some(e), .. }) => {
+                stack.push((Node::Expr(e), depth + 1));
+            }
+            Node::Stmt(Stmt::Return { value: None, .. }) => {}
+            Node::Stmt(Stmt::While { cond, body, .. }) => {
+                stack.push((Node::Expr(cond), depth + 1));
+                stack.push((Node::Block(body), depth + 1));
+            }
+            Node::Stmt(Stmt::Loop { body, .. }) => {
+                stack.push((Node::Block(body), depth + 1));
+            }
+            Node::Stmt(Stmt::For { iter, body, .. }) => {
+                stack.push((Node::Expr(iter), depth + 1));
+                stack.push((Node::Block(body), depth + 1));
+            }
+            Node::Stmt(Stmt::Expr { expr, .. }) => {
+                stack.push((Node::Expr(expr), depth + 1));
+            }
+            Node::Stmt(Stmt::FnDecl { decl, .. }) => {
+                for p in &decl.params {
+                    if let Some(t) = &p.ty {
+                        stack.push((Node::Type(t), depth + 1));
+                    }
+                }
+                if let Some(t) = &decl.return_type {
+                    stack.push((Node::Type(t), depth + 1));
+                }
+                stack.push((Node::Block(&decl.body), depth + 1));
+            }
+            Node::Block(b) => {
+                for s in &b.stmts {
+                    stack.push((Node::Stmt(s), depth + 1));
+                }
+                if let Some(t) = &b.tail {
+                    stack.push((Node::Expr(t), depth + 1));
+                }
+            }
+            Node::Type(TypeExpr::Named { type_args, .. }) => {
+                for t in type_args {
+                    stack.push((Node::Type(t), depth + 1));
+                }
+            }
+            Node::Type(TypeExpr::Array { elem, .. }) => {
+                stack.push((Node::Type(elem), depth + 1));
+            }
+            Node::Type(TypeExpr::Tuple { elems, .. }) => {
+                for t in elems {
+                    stack.push((Node::Type(t), depth + 1));
+                }
+            }
+            Node::Type(TypeExpr::Function { params, ret, .. }) => {
+                for t in params {
+                    stack.push((Node::Type(t), depth + 1));
+                }
+                stack.push((Node::Type(ret), depth + 1));
+            }
+            Node::Type(TypeExpr::Ref { inner, .. }) => {
+                stack.push((Node::Type(inner), depth + 1));
+            }
+            Node::Type(TypeExpr::Unit { .. }) => {}
+            Node::Pattern(Pattern::EnumVariant { bindings, .. })
+            | Node::Pattern(Pattern::Constructor { bindings, .. }) => {
+                for b in bindings {
+                    stack.push((Node::Pattern(b), depth + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    (max_depth, max_span)
+}
+
 mod tests {
     use super::*;
     use crate::lexer::lex;
     use crate::source::{SourceMap, StringInterner};
 
+    #[allow(dead_code)]
     fn parse_src(src: &str) -> (Program, DiagnosticBag) {
         let mut sm = SourceMap::new();
         let fid = sm.add_file("test.swan", src);

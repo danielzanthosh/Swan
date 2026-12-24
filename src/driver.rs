@@ -9,7 +9,8 @@ use crate::interp::{RuntimeError, interpret_function, interpret_main};
 use crate::lexer::lex;
 use crate::mir::lower_program;
 use crate::ownership::check_ownership;
-use crate::parser::parse_with_id_start;
+use crate::parser::MAX_AST_DEPTH;
+use crate::parser::{ast_max_depth, parse_with_id_start};
 use crate::resolve::{ResolutionMap, resolve_program};
 use crate::source::{FileId, SourceMap, Span, StringInterner, Symbol};
 use crate::typecheck::{Type, TypeCheckResult, typecheck_program};
@@ -165,6 +166,16 @@ fn check_with_base(file_name: &str, source: &str, base_dir: Option<&Path>) -> Re
             &mut next_id,
         );
     }
+    let (max_depth, max_span) = ast_max_depth(&program);
+    if max_depth > MAX_AST_DEPTH {
+        diags.push(Diagnostic::error(
+            "E0105",
+            format!("maximum nesting depth exceeded (limit {MAX_AST_DEPTH})"),
+            max_span.unwrap_or_else(|| Span::new(fid, 0, 0)),
+        ));
+        return Err(diags.render_all(&sources));
+    }
+
     let resolution = resolve_program(&program, &mut interner, &mut diags);
     let tc = typecheck_program(&program, &resolution, &interner, &mut diags);
     if !diags.has_errors() {
@@ -239,6 +250,16 @@ fn run_with_base<'w>(
             &mut next_id,
         );
     }
+    let (max_depth, max_span) = ast_max_depth(&program);
+    if max_depth > MAX_AST_DEPTH {
+        diags.push(Diagnostic::error(
+            "E0105",
+            format!("maximum nesting depth exceeded (limit {MAX_AST_DEPTH})"),
+            max_span.unwrap_or_else(|| Span::new(fid, 0, 0)),
+        ));
+        return Err(diags.render_all(&sources));
+    }
+
     let resolution = resolve_program(&program, &mut interner, &mut diags);
     let tc = typecheck_program(&program, &resolution, &interner, &mut diags);
     if !diags.has_errors() {
@@ -330,6 +351,16 @@ fn run_test_file_inner(path: &Path) -> Result<TestRunResults, String> {
             &mut next_id,
         );
     }
+    let (max_depth, max_span) = ast_max_depth(&program);
+    if max_depth > MAX_AST_DEPTH {
+        diags.push(Diagnostic::error(
+            "E0105",
+            format!("maximum nesting depth exceeded (limit {MAX_AST_DEPTH})"),
+            max_span.unwrap_or_else(|| Span::new(fid, 0, 0)),
+        ));
+        return Err(diags.render_all(&sources));
+    }
+
     let resolution = resolve_program(&program, &mut interner, &mut diags);
     let tc = typecheck_program(&program, &resolution, &interner, &mut diags);
     if !diags.has_errors() {

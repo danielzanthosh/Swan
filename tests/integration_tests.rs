@@ -2400,3 +2400,61 @@ fn malformed_import_paths_rejected() {
         .expect_err("empty import should be rejected");
     assert!(err.contains("expected module name after `import`"));
 }
+
+#[test]
+fn rejects_deeply_nested_expressions_gracefully() {
+    let dir = std::env::temp_dir().join("swan_depth_boundary_test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let deep_parens = dir.join("deep_parens.swan");
+    std::fs::write(
+        &deep_parens,
+        format!(
+            "fn main() {{ print({}1{}) }}",
+            "(".repeat(200),
+            ")".repeat(200)
+        ),
+    )
+    .unwrap();
+    let swan_exe = env!("CARGO_BIN_EXE_swan");
+    let out = std::process::Command::new(swan_exe)
+        .arg("check")
+        .arg(&deep_parens)
+        .output()
+        .expect("swan check deep parens");
+    assert!(
+        !out.status.success(),
+        "deeply nested input should be rejected"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("maximum nesting depth exceeded"),
+        "expected depth diagnostic, got: {}",
+        stderr
+    );
+
+    let deep_chain = dir.join("deep_chain.swan");
+    std::fs::write(
+        &deep_chain,
+        format!("fn main() {{ print({}) }}", vec!["1"; 200].join("+")),
+    )
+    .unwrap();
+    let out = std::process::Command::new(swan_exe)
+        .arg("check")
+        .arg(&deep_chain)
+        .output()
+        .expect("swan check deep chain");
+    assert!(
+        !out.status.success(),
+        "deeply chained input should be rejected"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("maximum nesting depth exceeded"),
+        "expected depth diagnostic, got: {}",
+        stderr
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -825,25 +825,44 @@ impl<'a> CGen<'a> {
              #else\n\
              static void* swan_task_entry(void* arg) { swan_task_t* t = (swan_task_t*)arg; t->result = t->fn(t->env); return NULL; }\n\
              #endif\n\
+             typedef struct { int64_t id; swan_task_t* task; int alive; int joined; } swan_task_slot_t;\n\
+             static swan_task_slot_t* swan_task_slots = NULL;\n\
+             static size_t swan_task_n = 0, swan_task_cap = 0;\n\
+             static int64_t swan_task_next_id = 1;\n\
+             static swan_task_slot_t* swan_task_find(int64_t h){ for(size_t i=0;i<swan_task_n;i++) if(swan_task_slots[i].id==h && swan_task_slots[i].alive) return &swan_task_slots[i]; return NULL;}\n\
+             static void swan_task_fail(void){ fflush(stdout); fprintf(stderr, \"runtime error: invalid task handle\\n\"); exit(1);}\n\
              static inline int64_t swan_std_sync_spawn(int64_t (*fn)(void*), void* env) {\n\
                  swan_task_t* t = (swan_task_t*)malloc(sizeof(swan_task_t));\n\
+                 if(!t){ fflush(stdout); fprintf(stderr, \"runtime error: out of memory\\n\"); exit(1);}\n\
                  t->fn = fn; t->env = env; t->result = 0;\n\
              #ifdef _WIN32\n\
                  t->thread = CreateThread(NULL, 0, swan_task_entry, t, 0, NULL);\n\
+                 if(!t->thread){ free(t); fflush(stdout); fprintf(stderr, \"runtime error: thread creation failed\\n\"); exit(1);}\n\
              #else\n\
-                 pthread_create(&t->thread, NULL, swan_task_entry, t);\n\
+                 if(pthread_create(&t->thread, NULL, swan_task_entry, t)!=0){ free(t); fflush(stdout); fprintf(stderr, \"runtime error: thread creation failed\\n\"); exit(1);}\n\
              #endif\n\
-                 return (int64_t)(intptr_t)t;\n\
+                 if(swan_task_n==swan_task_cap){ size_t nc=swan_task_cap?swan_task_cap*2:16; swan_task_slot_t*np=realloc(swan_task_slots,nc*sizeof(swan_task_slot_t)); if(!np){ free(t); fflush(stdout); fprintf(stderr, \"runtime error: out of memory\\n\"); exit(1);} swan_task_slots=np; swan_task_cap=nc;}\n\
+                 int64_t id=swan_task_next_id++;\n\
+                 swan_task_slots[swan_task_n].id=id;\n\
+                 swan_task_slots[swan_task_n].task=t;\n\
+                 swan_task_slots[swan_task_n].alive=1;\n\
+                 swan_task_slots[swan_task_n].joined=0;\n\
+                 swan_task_n++;\n\
+                 return id;\n\
              }\n\
              static inline int64_t swan_std_sync_join(int64_t handle) {\n\
-                 swan_task_t* t = (swan_task_t*)(intptr_t)handle;\n\
+                 swan_task_slot_t*s=swan_task_find(handle);\n\
+                 if(!s) swan_task_fail();\n\
+                 if(s->joined){ fflush(stdout); fprintf(stderr, \"runtime error: task already joined\\n\"); exit(1);}\n\
+                 s->joined=1;\n\
+                 swan_task_t* t=s->task;\n\
              #ifdef _WIN32\n\
                  WaitForSingleObject(t->thread, INFINITE);\n\
                  CloseHandle(t->thread);\n\
              #else\n\
                  pthread_join(t->thread, NULL);\n\
              #endif\n\
-                 int64_t res = t->result; free(t); return res;\n\
+                 int64_t res = t->result; free(t); s->alive=0; return res;\n\
              }\n\
              typedef struct { int64_t id; int64_t val; int alive; } swan_box_slot_t;\n\
              static swan_box_slot_t* swan_box_slots = NULL;\n\

@@ -200,7 +200,15 @@ fn main() {
 
     for kind in &emit_list {
         match kind.as_str() {
-            "check" => {}
+            "check" => {
+                let c = color::enabled_for_stdout();
+                let name = input_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("input");
+                println!("Checking {}...", name);
+                println!("{}", color::bold_green("✓ No errors found.", c));
+            }
             "ast" => print_ast(&input_path),
             "mir" => print_mir(&input_path),
             "llvm-ir" => match compile_file_to_llvm_ir(&input_path) {

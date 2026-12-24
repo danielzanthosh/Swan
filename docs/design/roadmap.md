@@ -104,3 +104,32 @@
 | **Zero Rust in projects** | Compiler implemented in Rust, but Swan projects contain zero Rust files |
 | **Safety** | Compile-time memory safety (no use-after-free, no data races, no dangling refs), deterministic `Drop`, no mandatory GC |
 | **Native performance** | C11/LLVM codegen, monomorphization, inlining, release optimizations |
+
+---
+
+## 6. Stability Audit Notes (2026-12-24)
+
+### Baseline
+- Build: `cargo build` succeeds.
+- Tests: `cargo test` passes (75 tests); `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean.
+- `swanup` tests pass (2 tests).
+
+### Fixes made
+- Parser and AST: added bounded nesting depth (limit 128) for recursive syntax (blocks, parentheses, conditionals, unary operators, types) and iterative AST depth checking for left-associative chains. Deeply nested or excessively chained expressions now report `E0105` instead of aborting with a stack overflow.
+- Driver: `check`, `run`, and `swan test` now stop after a depth error instead of cascading into type checking.
+
+### Tests run
+- `cargo test` (75 passed).
+- `cargo fmt --check` (clean).
+- `cargo clippy --all-targets -- -D warnings` (clean).
+- Manual probes: deeply nested parentheses/blocks/conditionals and long binary/call chains now fail gracefully with `E0105`; valid examples still pass.
+
+### Known limitations
+- Negative minimum integer literal (`-9223372036854775808`) is still rejected; use `-9223372036854775807 - 1` with care (runtime overflow trap).
+- Deeply nested constructs beyond 128 levels are rejected by design.
+- LLVM IR backend covers a subset of the language.
+
+### Recommended next steps
+- Add regression tests for depth limits in the integration suite.
+- Investigate parser/interpreter recursion limits for deeply nested but valid constructs.
+- Expand swanup integration tests and installer verification.
